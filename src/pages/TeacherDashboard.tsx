@@ -37,6 +37,7 @@ import { TeacherCalendar, type CalendarMode } from "@/components/TeacherCalendar
 import { LessonsView, type LessonItem, hueFromString, initialsFromName, isLessonOver } from "@/components/LessonsView";
 import { TeacherRescheduleDialog } from "@/components/TeacherRescheduleDialog";
 import { EarningsSection } from "@/components/teacher/EarningsSection";
+import { LeadsSection } from "@/components/teacher/LeadsSection";
 import { cn } from "@/lib/utils";
 
 type Pkg = { id: string; name: string; price_cents: number; is_free: boolean; credits: number };
@@ -49,6 +50,7 @@ type Request = {
   credits_granted: number;
   created_at: string;
   paid_at: string | null;
+  notes: string | null;
 };
 type Lesson = {
   id: string;
@@ -89,6 +91,7 @@ export default function TeacherDashboard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [pendingReschedule, setPendingReschedule] = useState<Set<string>>(new Set());
   const [rescheduleLessonId, setRescheduleLessonId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>("idle");
@@ -124,6 +127,11 @@ export default function TeacherDashboard() {
         { event: "*", schema: "public", table: "teacher_notifications" },
         () => void loadAll(),
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "reschedule_proposals" },
+        () => void loadAll(),
+      )
       .subscribe();
 
     return () => {
@@ -133,11 +141,11 @@ export default function TeacherDashboard() {
 
   async function loadAll() {
     setLoading(true);
-    const [p, pr, l, prof, n] = await Promise.all([
+    const [p, pr, l, prof, n, rp] = await Promise.all([
       supabase.from("packages").select("id, name, price_cents, is_free, credits").order("sort_order"),
       supabase
         .from("purchase_requests")
-        .select("id, student_id, package_id, status, credits_granted, created_at, paid_at")
+        .select("id, student_id, package_id, status, credits_granted, created_at, paid_at, notes")
         .order("created_at", { ascending: false }),
       supabase
         .from("lessons")
@@ -153,12 +161,17 @@ export default function TeacherDashboard() {
         .select("*")
         .order("created_at", { ascending: false })
         .limit(50),
+      supabase
+        .from("reschedule_proposals")
+        .select("lesson_id")
+        .eq("status", "pending"),
     ]);
     setPackages((p.data ?? []) as Pkg[]);
     setRequests((pr.data ?? []) as Request[]);
     setLessons((l.data ?? []) as Lesson[]);
     setProfiles((prof.data ?? []) as Profile[]);
     setNotifications((n.data ?? []) as Notification[]);
+    setPendingReschedule(new Set(((rp.data ?? []) as { lesson_id: string }[]).map((x) => x.lesson_id)));
     setLoading(false);
   }
 
@@ -409,6 +422,7 @@ export default function TeacherDashboard() {
                       counterpartName: name,
                       initials: initialsFromName(name),
                       colorHue: hueFromString(p?.id ?? l.student_id),
+                      reschedulePending: pendingReschedule.has(l.id),
                     } as LessonItem;
                   })}
                   scrollableList
@@ -512,6 +526,11 @@ export default function TeacherDashboard() {
                             >
                               <Copy className="h-3 w-3" /> {profile?.email}
                             </button>
+                            {r.notes && (
+                              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
+                                {r.notes}
+                              </div>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {isTrial ? (
@@ -633,6 +652,9 @@ export default function TeacherDashboard() {
           onSent={loadAll}
         />
 
+
+        {/* Trial leads from the /trial ad landing page */}
+        <LeadsSection />
 
         {/* Earnings (bottom) */}
         <EarningsSection lessons={lessons} requests={requests} packages={packages} />

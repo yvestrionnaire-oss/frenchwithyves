@@ -17,6 +17,7 @@ export type LessonItem = {
   counterpartName: string; // student name (for teacher) or teacher name (for student)
   initials: string;
   colorHue: number; // 0-360, for the avatar
+  reschedulePending?: boolean; // a reschedule proposal is awaiting a response
 };
 
 type Props = {
@@ -152,6 +153,8 @@ function LessonRow({ lesson, onReschedule, onCancel, rescheduleLabel }: { lesson
               <Badge variant="secondary">Completed</Badge>
             ) : started ? (
               <Badge className="bg-emerald-600 hover:bg-emerald-600">In progress</Badge>
+            ) : lesson.reschedulePending ? (
+              <Badge className="bg-amber-500 text-white hover:bg-amber-500">Reschedule pending</Badge>
             ) : (
               <Badge variant="default">Scheduled</Badge>
             )}
