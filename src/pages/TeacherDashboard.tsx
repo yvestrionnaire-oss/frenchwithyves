@@ -37,7 +37,6 @@ import { TeacherCalendar, type CalendarMode } from "@/components/TeacherCalendar
 import { LessonsView, type LessonItem, hueFromString, initialsFromName, isLessonOver } from "@/components/LessonsView";
 import { TeacherRescheduleDialog } from "@/components/TeacherRescheduleDialog";
 import { EarningsSection } from "@/components/teacher/EarningsSection";
-import { LeadsSection } from "@/components/teacher/LeadsSection";
 import { cn } from "@/lib/utils";
 
 type Pkg = { id: string; name: string; price_cents: number; is_free: boolean; credits: number };
@@ -50,7 +49,6 @@ type Request = {
   credits_granted: number;
   created_at: string;
   paid_at: string | null;
-  notes: string | null;
 };
 type Lesson = {
   id: string;
@@ -145,7 +143,7 @@ export default function TeacherDashboard() {
       supabase.from("packages").select("id, name, price_cents, is_free, credits").order("sort_order"),
       supabase
         .from("purchase_requests")
-        .select("id, student_id, package_id, status, credits_granted, created_at, paid_at, notes")
+        .select("id, student_id, package_id, status, credits_granted, created_at, paid_at")
         .order("created_at", { ascending: false }),
       supabase
         .from("lessons")
@@ -526,11 +524,6 @@ export default function TeacherDashboard() {
                             >
                               <Copy className="h-3 w-3" /> {profile?.email}
                             </button>
-                            {r.notes && (
-                              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
-                                {r.notes}
-                              </div>
-                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {isTrial ? (
@@ -652,9 +645,6 @@ export default function TeacherDashboard() {
           onSent={loadAll}
         />
 
-
-        {/* Trial leads from the /trial ad landing page */}
-        <LeadsSection />
 
         {/* Earnings (bottom) */}
         <EarningsSection lessons={lessons} requests={requests} packages={packages} />
