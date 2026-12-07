@@ -149,12 +149,12 @@ function LessonRow({ lesson, onReschedule, onCancel, rescheduleLabel }: { lesson
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            {over ? (
+            {lesson.reschedulePending ? (
+              <Badge className="bg-amber-500 text-white hover:bg-amber-500">Reschedule pending</Badge>
+            ) : over ? (
               <Badge variant="secondary">Completed</Badge>
             ) : started ? (
               <Badge className="bg-emerald-600 hover:bg-emerald-600">In progress</Badge>
-            ) : lesson.reschedulePending ? (
-              <Badge className="bg-amber-500 text-white hover:bg-amber-500">Reschedule pending</Badge>
             ) : (
               <Badge variant="default">Scheduled</Badge>
             )}
