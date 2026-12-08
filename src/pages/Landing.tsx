@@ -36,7 +36,7 @@ export default function Landing() {
               Learn French with clarity, structure, and confidence.
             </h1>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-secondaryText">
-              Private online French lessons for beginners, professionals, and long-term learners. Sign up, pay securely with PayPal, and book your first lesson instantly.
+              Private online French lessons for beginners, professionals, and long-term learners. Sign up, pay securely with PayPal or bank transfer (Wise), and book your lessons online.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Link to="/auth" className="btn-primary"><Sparkles className="h-4 w-4" /> Get started</Link>
@@ -88,7 +88,7 @@ export default function Landing() {
             ))}
           </div>
           <p className="mx-auto mt-6 max-w-2xl text-center text-sm text-secondaryText">
-            Each lesson lasts one hour. Packages are paid securely via PayPal — your lessons appear instantly after payment.
+            Each lesson lasts one hour. Pay securely with PayPal (instant) or by bank transfer with Wise, in US dollars or euros.
           </p>
         </Section>
 
@@ -102,11 +102,11 @@ export default function Landing() {
             <StepCard n="2" title="Choose a package" icon={<BookOpen className="h-5 w-5" />}>
               Pick the package that fits your goals — single lesson, 5, 10 or 20.
             </StepCard>
-            <StepCard n="3" title="Pay securely with PayPal" icon={<CreditCard className="h-5 w-5" />}>
-              Click "Pay with PayPal" and complete checkout in seconds. Your card or PayPal balance — your choice.
+            <StepCard n="3" title="Pay with PayPal or Wise" icon={<CreditCard className="h-5 w-5" />}>
+              Pay instantly with PayPal — your card or PayPal balance — or by bank transfer with Wise, in US dollars or euros.
             </StepCard>
-            <StepCard n="4" title="Lessons appear instantly" icon={<Wallet className="h-5 w-5" />}>
-              Your credits are added automatically the moment payment clears — no waiting, no email back-and-forth.
+            <StepCard n="4" title="Credits land in your account" icon={<Wallet className="h-5 w-5" />}>
+              Pay with PayPal and your credits are added automatically the moment payment clears. Pay by Wise transfer and they're added as soon as the money arrives.
             </StepCard>
             <StepCard n="5" title="Book your slots" icon={<CalendarDays className="h-5 w-5" />}>
               The calendar unlocks. Pick any open time — a <strong>Google Meet</strong> invite is sent for each lesson.
@@ -124,12 +124,12 @@ export default function Landing() {
         <section id="book" className="app-container py-10">
           <h2 className="section-title mb-3 text-center">Ready to start?</h2>
           <p className="mx-auto mb-7 max-w-2xl text-center text-secondaryText">
-            Create your free account in 30 seconds. Pick a package and pay with PayPal — your lessons unlock instantly.
+            Create your free account in 30 seconds. Pick a package and pay with PayPal or bank transfer (Wise).
           </p>
           <div className="fw-card mx-auto max-w-3xl border-2 border-primary/40 bg-primary/5 p-6 text-center">
             <h3 className="mb-2 text-xl font-bold">Get started</h3>
             <p className="mx-auto mb-5 max-w-xl text-sm text-secondaryText">
-              Sign up, pick a package, and pay with PayPal in seconds.
+              Sign up, pick a package, and pay with PayPal or Wise.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <Link to="/auth" className="btn-primary"><CalendarDays className="h-4 w-4" /> Sign up & pick a package</Link>
