@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  Banknote,
   CalendarDays,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
+  Landmark,
   Loader2,
   LogOut,
   Mail,
@@ -79,6 +83,7 @@ export default function StudentDashboard() {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [loading, setLoading] = useState(true);
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
+  const [payMethod, setPayMethod] = useState<"paypal" | "bank">("paypal");
   type LessonsFilter = "upcoming" | "completed";
   const [lessonsFilter, setLessonsFilter] = useState<LessonsFilter>(() => {
     if (typeof window === "undefined") return "upcoming";
@@ -461,14 +466,43 @@ export default function StudentDashboard() {
         {/* Packages */}
         <section>
           <h2 className="mb-3 text-xl font-semibold">Buy lesson credits</h2>
-          <p className="mb-4 text-sm text-muted-foreground">
-            Pay securely with PayPal — your lessons are added to your account instantly.
-          </p>
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-            {visiblePackages.map((pkg) => (
-              <PackagePayCard key={pkg.id} pkg={pkg} onPaid={loadAll} />
-            ))}
+
+          {/* Payment-method switch: card/PayPal (instant) vs bank transfer (Wise). */}
+          <div className="mb-4 inline-flex rounded-lg border bg-muted/40 p-1">
+            <button
+              type="button"
+              onClick={() => setPayMethod("paypal")}
+              className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition ${
+                payMethod === "paypal" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <CreditCard className="h-4 w-4" /> Card / PayPal
+            </button>
+            <button
+              type="button"
+              onClick={() => setPayMethod("bank")}
+              className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition ${
+                payMethod === "bank" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Landmark className="h-4 w-4" /> Bank transfer
+            </button>
           </div>
+
+          {payMethod === "paypal" ? (
+            <>
+              <p className="mb-4 text-sm text-muted-foreground">
+                Pay securely with PayPal — your lessons are added to your account instantly.
+              </p>
+              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+                {visiblePackages.map((pkg) => (
+                  <PackagePayCard key={pkg.id} pkg={pkg} onPaid={loadAll} />
+                ))}
+              </div>
+            </>
+          ) : (
+            <BankTransferPanel packages={visiblePackages} reference={user?.email ?? null} onRequested={loadAll} />
+          )}
         </section>
       </main>
 
@@ -554,6 +588,271 @@ function PackagePayCard({ pkg, onPaid }: { pkg: Pkg; onPaid: () => void | Promis
             />
           </div>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// Wise (bank-transfer) accounts — Yves' own business accounts, shown to students
+// who prefer paying by bank transfer instead of PayPal. Pricing is in USD; EUR
+// payers send the equivalent at the day's ECB reference rate.
+const WISE_ACCOUNTS = {
+  USD: {
+    name: "US dollars (USD)",
+    symbol: "$",
+    fields: [
+      ["Account holder", "Yves Trionnaire"],
+      ["Bank", "Community Federal Savings Bank"],
+      ["Routing number (ACH / ABA)", "026073150"],
+      ["Account number", "8310656464"],
+      ["Account type", "Checking"],
+      ["SWIFT / BIC", "CMFGUS33"],
+    ],
+  },
+  EUR: {
+    name: "Euros (EUR)",
+    symbol: "€",
+    fields: [
+      ["Account holder", "Yves Trionnaire"],
+      ["IBAN", "BE53 9671 5897 2353"],
+      ["SWIFT / BIC", "TRWIBEB1XXX"],
+      ["Bank", "Wise"],
+    ],
+  },
+} as const;
+
+type Currency = keyof typeof WISE_ACCOUNTS;
+
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard?.writeText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+  return (
+    <div className="flex items-center justify-between gap-3 border-b py-2 last:border-b-0">
+      <div className="min-w-0">
+        <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
+        <div className="truncate font-mono text-sm font-medium">{value}</div>
+      </div>
+      <button
+        type="button"
+        onClick={copy}
+        className="shrink-0 rounded-md border px-2 py-1 text-xs text-muted-foreground transition hover:text-foreground"
+        aria-label={`Copy ${label}`}
+      >
+        {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
+    </div>
+  );
+}
+
+export function BankTransferPanel({
+  packages,
+  reference,
+  onRequested,
+}: {
+  packages: Pkg[];
+  reference: string | null;
+  onRequested: () => void | Promise<void>;
+}) {
+  const [pkgId, setPkgId] = useState<string>(() => {
+    const rec = packages.find((p) => p.is_recommended) ?? packages[0];
+    return rec?.id ?? "";
+  });
+  const [currency, setCurrency] = useState<Currency>("USD");
+  const [rate, setRate] = useState<number | null>(null);
+  const [rateState, setRateState] = useState<"loading" | "ok" | "error">("loading");
+  const [submitting, setSubmitting] = useState(false);
+  const [done, setDone] = useState(false);
+
+  // ECB reference rate (USD→EUR) via Frankfurter, which serves ECB data.
+  useEffect(() => {
+    let alive = true;
+    setRateState("loading");
+    fetch("https://api.frankfurter.dev/v1/latest?from=USD&to=EUR")
+      .then((res) => res.json())
+      .then((d) => {
+        if (!alive) return;
+        const val = Number(d?.rates?.EUR);
+        if (val > 0) {
+          setRate(val);
+          setRateState("ok");
+        } else {
+          setRateState("error");
+        }
+      })
+      .catch(() => {
+        if (alive) setRateState("error");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const pkg = packages.find((p) => p.id === pkgId) ?? packages[0];
+  const usd = pkg ? pkg.price_cents / 100 : 0;
+  const eur = rate != null ? usd * rate : null;
+  const acct = WISE_ACCOUNTS[currency];
+  const canEur = rateState === "ok" && rate != null;
+  const amountNum = currency === "USD" ? usd : eur;
+  const amountStr = amountNum != null ? `${acct.symbol}${amountNum.toFixed(2)}` : "—";
+
+  async function notifySent() {
+    if (!pkg) return;
+    setSubmitting(true);
+    try {
+      const rateNote = currency === "EUR" && rate != null ? ` (ECB rate 1 USD = ${rate.toFixed(4)} EUR)` : "";
+      const notes =
+        `Bank transfer via Wise — ${pkg.name}: student to send ${amountStr} ${currency}${rateNote}.` +
+        (reference ? ` Reference: ${reference}.` : "") +
+        ` Grant credits once the transfer arrives.`;
+      const { error } = await supabase.rpc("request_package", { _package_id: pkg.id, _notes: notes });
+      if (error) {
+        toast({ title: "Could not notify Yves", description: error.message, variant: "destructive" });
+        return;
+      }
+      setDone(true);
+      toast({
+        title: "Thanks — Yves has been notified",
+        description: "Your credits are added as soon as the transfer arrives.",
+      });
+      void onRequested();
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <Card className="border-emerald-200 bg-emerald-50/60">
+        <CardContent className="flex items-start gap-3 p-5">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+          <div>
+            <div className="font-semibold text-emerald-800">Transfer noted — thank you!</div>
+            <p className="mt-1 text-sm text-emerald-700">
+              Send {amountStr} {currency} to the account details, then Yves confirms and adds your {pkg?.credits} lesson
+              {pkg && pkg.credits > 1 ? "s" : ""} once it lands. You'll see it under “Your requests”.
+            </p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => setDone(false)}>
+              Make another transfer
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardContent className="space-y-5 p-5">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Banknote className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="font-semibold">Pay by bank transfer (Wise)</div>
+            <p className="text-sm text-muted-foreground">
+              Prefer a transfer? Pay in US dollars or euros at the day's European Central Bank rate. Credits are added by
+              hand once the money arrives.
+            </p>
+          </div>
+        </div>
+
+        {/* Package + currency */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Package</label>
+            <Select value={pkgId} onValueChange={setPkgId}>
+              <SelectTrigger>
+                <SelectValue placeholder="Choose a package" />
+              </SelectTrigger>
+              <SelectContent>
+                {packages.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.name} — ${(p.price_cents / 100).toFixed(0)} · {p.credits} lesson{p.credits > 1 ? "s" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Currency</label>
+            <div className="inline-flex rounded-lg border bg-muted/40 p-1">
+              {(["USD", "EUR"] as Currency[]).map((c) => {
+                const disabled = c === "EUR" && !canEur;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setCurrency(c)}
+                    className={`rounded-md px-4 py-2 text-sm font-medium transition disabled:opacity-40 ${
+                      currency === c ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {c === "USD" ? "$ USD" : "€ EUR"}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Amount */}
+        <div className="rounded-lg border bg-muted/30 p-4">
+          <div className="text-xs uppercase tracking-wide text-muted-foreground">Amount to send</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-3xl font-bold tracking-tight">{amountStr}</span>
+            <span className="text-sm text-muted-foreground">{currency}</span>
+          </div>
+          {currency === "EUR" ? (
+            rateState === "loading" ? (
+              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" /> Fetching today's ECB rate…
+              </div>
+            ) : canEur && rate != null ? (
+              <div className="mt-1 text-xs text-muted-foreground">
+                ${usd.toFixed(2)} × {rate.toFixed(4)} — ECB reference rate, updated daily
+              </div>
+            ) : (
+              <div className="mt-1 text-xs text-amber-600">Live rate unavailable right now — please pay in USD.</div>
+            )
+          ) : (
+            <div className="mt-1 text-xs text-muted-foreground">Same as the list price — no conversion.</div>
+          )}
+        </div>
+
+        {/* Wise account details */}
+        <div className="rounded-lg border p-4">
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+            <Landmark className="h-4 w-4 text-primary" /> Send to — {acct.name}
+          </div>
+          <div>
+            {acct.fields.map(([label, value]) => (
+              <CopyRow key={label} label={label} value={value} />
+            ))}
+          </div>
+          {reference && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Add <span className="font-mono font-medium text-foreground">{reference}</span> as the payment reference so
+              Yves can match it to you.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-muted-foreground">Already sent it? Let Yves know so he can watch for it.</p>
+          <Button onClick={notifySent} disabled={submitting || !pkg}>
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+            I've sent the transfer
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
