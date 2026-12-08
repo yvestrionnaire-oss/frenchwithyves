@@ -213,11 +213,18 @@ export default function StudentDashboard() {
     await loadAll();
   }
 
+  // Lessons with a pending reschedule proposal — awaiting a new time, so they
+  // are neither "completed" nor a finished lesson.
+  const pendingLessonIds = useMemo(
+    () => new Set(proposals.map((p) => p.lesson_id)),
+    [proposals],
+  );
   const past = useMemo(
     // "Lessons completed" counts only lessons that are actually over (end time
-    // reached), so a class in progress isn't counted as done.
-    () => lessons.filter((l) => l.status !== "cancelled" && isLessonOver(l)),
-    [lessons],
+    // reached) and not awaiting a reschedule, so a class in progress — or one
+    // pending a new time — isn't counted as done.
+    () => lessons.filter((l) => l.status !== "cancelled" && isLessonOver(l) && !pendingLessonIds.has(l.id)),
+    [lessons, pendingLessonIds],
   );
   const activeRequests = requests.filter((r) => r.status !== "cancelled");
   // Free trial removed — never show free packages in the request list.
@@ -230,8 +237,12 @@ export default function StudentDashboard() {
       // Bucket by whether the lesson is actually over (shared helper: end time +
       // grace, or an explicit completed status) — so an in-progress class stays
       // under "Upcoming" and keeps its Join link until it truly finishes.
-      if (lessonsFilter === "upcoming") return !isLessonOver(l);
-      if (lessonsFilter === "completed") return isLessonOver(l);
+      // A lesson awaiting a reschedule is NOT "over": it stays under "Upcoming"
+      // (with its amber badge + the reschedule card above) and never shows as
+      // "Completed" until a new time is picked.
+      const over = isLessonOver(l) && !pendingLessonIds.has(l.id);
+      if (lessonsFilter === "upcoming") return !over;
+      if (lessonsFilter === "completed") return over;
       return false;
     });
     matches.sort((a, b) => {
@@ -239,7 +250,6 @@ export default function StudentDashboard() {
       const bt = new Date(b.scheduled_at).getTime();
       return lessonsFilter === "completed" ? bt - at : at - bt;
     });
-    const pendingLessonIds = new Set(proposals.map((p) => p.lesson_id));
     return matches.map((l) => ({
       ...l,
       counterpartName: "Yves",
@@ -247,7 +257,7 @@ export default function StudentDashboard() {
       colorHue: hueFromString("Yves"),
       reschedulePending: pendingLessonIds.has(l.id),
     }));
-  }, [lessons, lessonsFilter, proposals]);
+  }, [lessons, lessonsFilter, proposals, pendingLessonIds]);
 
   return (
     <PayPalScriptProvider options={{ clientId: PAYPAL_CLIENT_ID, currency: "USD" }}>
