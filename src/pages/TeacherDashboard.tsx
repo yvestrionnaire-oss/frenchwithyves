@@ -323,9 +323,7 @@ export default function TeacherDashboard() {
           <Stat icon={<Users />} value={students.length} label="Students" />
           <Stat icon={<Mail />} value={pendingRequests.length} label="Pending requests" highlight={pendingRequests.length > 0} />
           <Stat icon={<CalendarDays />} value={upcoming.length} label="Upcoming lessons" />
-          <button type="button" onClick={() => setLessonsFilter("needs-scheduling")} className="w-full text-left" aria-label="View students who need to schedule lessons">
-            <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" highlight={totalToSchedule > 0} />
-          </button>
+          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" highlight={totalToSchedule > 0} />
           <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" highlight={notifications.some((n) => !n.read_at)} />
         </div>
 
@@ -357,39 +355,88 @@ export default function TeacherDashboard() {
                 </div>
               );
 
-              // "Need scheduling" view: students with credits bought but not booked.
+              // "Need scheduling" view: lessons awaiting a reschedule, plus
+              // students with credits bought but not yet booked.
               if (lessonsFilter === "needs-scheduling") {
                 const rows = toSchedule.filter(
                   (s) => !nameQuery || (s.full_name ?? s.email ?? "").toLowerCase().includes(nameQuery),
                 );
+                // Lessons awaiting a reschedule also "need scheduling" — surface
+                // them here as cards so they never get lost under Completed/Upcoming.
+                const reschedRows = lessons
+                  .filter((l) => l.status !== "cancelled" && pendingReschedule.has(l.id))
+                  .filter((l) => {
+                    if (!nameQuery) return true;
+                    const p = profileMap.get(l.student_id);
+                    return (p?.full_name ?? p?.email ?? "").toLowerCase().includes(nameQuery);
+                  })
+                  .sort(
+                    (a, b) =>
+                      new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime(),
+                  );
                 return (
-                  <Card>
-                    <CardContent className="space-y-3 p-4">
-                      {controls}
-                      {rows.length === 0 ? (
-                        <p className="py-6 text-center text-sm text-muted-foreground">
-                          Everyone's booked — no lessons waiting to be scheduled.
+                  <div className="space-y-4">
+                    {reschedRows.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-sm font-medium text-muted-foreground">
+                          Awaiting reschedule
                         </p>
-                      ) : (
-                        <div className="divide-y">
-                          {rows.map((s) => (
-                            <div key={s.id} className="flex items-center justify-between gap-3 py-3">
-                              <div className="min-w-0">
-                                <div className="truncate font-medium">{s.full_name ?? s.email ?? "Student"}</div>
-                                <button
-                                  onClick={() => copyEmail(s.email)}
-                                  className="inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                                >
-                                  <Copy className="h-3 w-3 shrink-0" /> <span className="truncate">{s.email}</span>
-                                </button>
+                        <LessonsView
+                          lessons={reschedRows.map((l) => {
+                            const p = profileMap.get(l.student_id);
+                            const name = p?.full_name ?? p?.email ?? "Student";
+                            return {
+                              ...l,
+                              counterpartName: name,
+                              initials: initialsFromName(name),
+                              colorHue: hueFromString(p?.id ?? l.student_id),
+                              reschedulePending: true,
+                            } as LessonItem;
+                          })}
+                          scrollableList
+                          onReschedule={(id) => setRescheduleLessonId(id)}
+                          onCancel={(id) => setCancelTarget(id)}
+                          rescheduleLabel="Request reschedule"
+                          emptyText=""
+                          headerExtra={controls}
+                        />
+                      </div>
+                    )}
+                    <Card>
+                      <CardContent className="space-y-3 p-4">
+                        {reschedRows.length === 0 && controls}
+                        {reschedRows.length > 0 && (
+                          <p className="text-sm font-medium text-muted-foreground">
+                            Credits bought, not yet booked
+                          </p>
+                        )}
+                        {rows.length === 0 ? (
+                          <p className="py-6 text-center text-sm text-muted-foreground">
+                            {reschedRows.length > 0
+                              ? "No students with unbooked credits."
+                              : "Everyone's booked — no lessons waiting to be scheduled."}
+                          </p>
+                        ) : (
+                          <div className="divide-y">
+                            {rows.map((s) => (
+                              <div key={s.id} className="flex items-center justify-between gap-3 py-3">
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium">{s.full_name ?? s.email ?? "Student"}</div>
+                                  <button
+                                    onClick={() => copyEmail(s.email)}
+                                    className="inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                                  >
+                                    <Copy className="h-3 w-3 shrink-0" /> <span className="truncate">{s.email}</span>
+                                  </button>
+                                </div>
+                                <Badge className="shrink-0">{s.credits} to schedule</Badge>
                               </div>
-                              <Badge className="shrink-0">{s.credits} to schedule</Badge>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
+                            ))}
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  </div>
                 );
               }
 
@@ -398,6 +445,10 @@ export default function TeacherDashboard() {
                 // Bucket by whether the lesson is actually over (shared helper:
                 // end time + grace, or an explicit completed status) — an
                 // in-progress class stays under "Upcoming" and keeps its Join link.
+                // A lesson awaiting a reschedule belongs under neither "Upcoming"
+                // nor "Completed" — it shows under "Need scheduling" until a new
+                // time is picked.
+                if (pendingReschedule.has(l.id)) return false;
                 return lessonsFilter === "upcoming" ? !isLessonOver(l) : isLessonOver(l);
               }).filter((l) => {
                 if (!nameQuery) return true;
