@@ -183,6 +183,19 @@ export default function TeacherDashboard() {
     await loadAll();
   }
 
+  // Auto-mark notifications as read a few seconds after they're shown, so the
+  // "New notifications" count resets to 0 once the teacher has had a chance to
+  // read them (the "Mark read" button still clears them instantly).
+  useEffect(() => {
+    const hasUnread = notifications.some((x) => !x.read_at);
+    if (!hasUnread) return;
+    const t = setTimeout(() => {
+      void markAllRead();
+    }, 4000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notifications]);
+
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
   const pkgMap = useMemo(() => new Map(packages.map((p) => [p.id, p])), [packages]);
 
@@ -323,8 +336,8 @@ export default function TeacherDashboard() {
           <Stat icon={<Users />} value={students.length} label="Students" />
           <Stat icon={<Mail />} value={pendingRequests.length} label="Pending requests" highlight={pendingRequests.length > 0} />
           <Stat icon={<CalendarDays />} value={upcoming.length} label="Upcoming lessons" />
-          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" highlight={totalToSchedule > 0} />
-          <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" highlight={notifications.some((n) => !n.read_at)} />
+          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" />
+          <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" />
         </div>
 
         {/* Upcoming lessons (left) + Recent activity (right) */}
