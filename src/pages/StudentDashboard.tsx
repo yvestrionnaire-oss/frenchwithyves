@@ -758,8 +758,8 @@ export function BankTransferPanel({
           <div>
             <div className="font-semibold">Pay by bank transfer (Wise)</div>
             <p className="text-sm text-muted-foreground">
-              Prefer a transfer? Pay in US dollars or euros at the day's European Central Bank rate. Credits are added by
-              hand once the money arrives.
+              Prefer a transfer? Pay in US dollars or euros at the day's European Central Bank rate. Credits are added
+              automatically once the money arrives.
             </p>
           </div>
         </div>
