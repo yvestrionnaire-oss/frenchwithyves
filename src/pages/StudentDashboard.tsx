@@ -365,8 +365,8 @@ export default function StudentDashboard() {
                             <Button size="sm" onClick={() => acceptProposal(p.id)}>
                               <CheckCircle2 className="h-4 w-4" /> Accept
                             </Button>
-                            <Button size="sm" variant="outline" onClick={() => declineProposal(p.id)}>
-                              Pick another time
+                            <Button asChild size="sm" variant="outline">
+                              <Link to={`/book?reschedule=${p.lesson_id}`}>Pick another time</Link>
                             </Button>
                           </div>
                         </div>
