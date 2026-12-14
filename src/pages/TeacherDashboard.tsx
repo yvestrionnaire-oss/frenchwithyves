@@ -231,6 +231,14 @@ export default function TeacherDashboard() {
     () => toSchedule.reduce((sum, s) => sum + s.credits, 0),
     [toSchedule],
   );
+  // Lessons awaiting a new time after a reschedule was proposed. These are
+  // pulled out of both Upcoming and Completed, so without an explicit count +
+  // alert they can silently pile up unnoticed (original time passes, credit
+  // stays held, student may never pick a new slot).
+  const awaitingReschedule = useMemo(
+    () => lessons.filter((l) => l.status !== "cancelled" && pendingReschedule.has(l.id)),
+    [lessons, pendingReschedule],
+  );
 
   async function action(name: "mark_payment_link_sent" | "confirm_paid" | "approve_trial" | "cancel_request", id: string) {
     setBusy(id);
@@ -331,17 +339,35 @@ export default function TeacherDashboard() {
       </div>
 
       <main className="container mx-auto max-w-6xl px-4 py-8 space-y-8">
+        {awaitingReschedule.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setLessonsFilter("needs-scheduling");
+              requestAnimationFrame(() =>
+                document.getElementById("teacher-lessons")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+              );
+            }}
+            className="flex w-full items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-left text-amber-900 transition hover:bg-amber-100"
+          >
+            <CalendarClock className="h-5 w-5 shrink-0 text-amber-600" />
+            <span className="text-sm font-medium">
+              {awaitingReschedule.length} lesson{awaitingReschedule.length === 1 ? "" : "s"} awaiting a new time from the student — tap to review under “Need scheduling.”
+            </span>
+          </button>
+        )}
+
         {/* Stats */}
         <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
           <Stat icon={<Users />} value={students.length} label="Students" />
           <Stat icon={<Mail />} value={pendingRequests.length} label="Pending requests" highlight={pendingRequests.length > 0} />
           <Stat icon={<CalendarDays />} value={upcoming.length} label="Upcoming lessons" />
-          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" />
+          <Stat icon={<CalendarClock />} value={totalToSchedule + awaitingReschedule.length} label="Need scheduling" highlight={totalToSchedule + awaitingReschedule.length > 0} />
           <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" />
         </div>
 
         {/* Upcoming lessons (left) + Recent activity (right) */}
-        <section className="grid gap-6 lg:grid-cols-3">
+        <section id="teacher-lessons" className="scroll-mt-4 grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
             <h2 className="mb-3 text-xl font-semibold">Lessons</h2>
             {(() => {
