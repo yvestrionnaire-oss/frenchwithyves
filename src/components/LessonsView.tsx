@@ -135,8 +135,9 @@ function LessonRow({ lesson, onReschedule, onCancel, rescheduleLabel }: { lesson
   // an in-progress class from being mislabelled "Completed" (see Ryan, 2:05 join).
   const over = isLessonOver(lesson);
   const started = d.getTime() <= Date.now();
-  // Reschedule/cancel are only offered before the class starts; joining stays
-  // open right through the live window.
+  // Reschedule stays available right through the live window (a student can
+  // message mid-class that they can't make it); cancel stays pre-start only.
+  // Joining also stays open through the live window.
   const canJoin = Boolean(lesson.meet_link) && !over;
   return (
     <Card className="overflow-hidden border-l-4 border-l-primary">
@@ -172,7 +173,7 @@ function LessonRow({ lesson, onReschedule, onCancel, rescheduleLabel }: { lesson
               </a>
             </Button>
           )}
-          {!started && onReschedule && (
+          {!over && onReschedule && (
             <Button variant="outline" size="sm" onClick={() => onReschedule(lesson.id)}>
               {rescheduleLabel}
             </Button>
