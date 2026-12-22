@@ -548,7 +548,16 @@ export default function TeacherDashboard() {
                     const profile = profileMap.get(n.student_id);
                     const isUnread = !n.read_at;
                     let label = "";
-                    if (n.kind === "request_created") label = `${profile?.full_name ?? "Student"} requested a package`;
+                    if (n.kind === "request_created") {
+                      // Name which package was requested (e.g. "10 lessons"), not just "a package".
+                      const pid = typeof n.payload?.package_id === "string" ? n.payload.package_id : null;
+                      const pkg = pid ? pkgMap.get(pid) : undefined;
+                      const pkgLabel = pkg
+                        ? `${pkg.credits} lesson${pkg.credits === 1 ? "" : "s"}` +
+                          (pkg.name && !/^\s*\d+\s*lesson/i.test(pkg.name) ? ` (${pkg.name})` : "")
+                        : "a package";
+                      label = `${profile?.full_name ?? "Student"} requested ${pkgLabel}`;
+                    }
                     else if (n.kind === "lesson_booked") {
                       const when = typeof n.payload?.scheduled_at === "string" ? n.payload.scheduled_at : null;
                       label = `${profile?.full_name ?? "Student"} booked a lesson${when ? ` for ${fmtDateTime(when)}` : ""}`;
