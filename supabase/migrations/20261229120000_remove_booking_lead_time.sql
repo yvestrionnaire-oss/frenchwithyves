@@ -1,11 +1,10 @@
--- Remove the 12-hour booking cutoff: students can now book (and reschedule
--- into) a slot right up to the moment it starts. Only slots already in the
--- past are rejected. This replaces the lead-time guards introduced in
--- 20261008120000_booking_12h_cutoff.sql (book_lessons) and carried in
--- 20261210120000_reschedule_pending_too_late_fix.sql (reschedule_lesson).
--- The frontend (src/pages/Book.tsx) mirrors this by setting BOOKING_LEAD_MS = 0.
+-- Reduce the booking lead time from 12 hours to 1 hour: students can book
+-- (and reschedule into) a slot up to 1 hour before it starts. This replaces
+-- the 12-hour guards from 20261008120000_booking_12h_cutoff.sql (book_lessons)
+-- and 20261210120000_reschedule_pending_too_late_fix.sql (reschedule_lesson).
+-- The frontend (src/pages/Book.tsx) mirrors this with BOOKING_LEAD_MS = 1h.
 
--- book_lessons: keep the past-slot guard, drop the 12-hour-ahead requirement.
+-- book_lessons: require slots to be at least 1 hour out (also covers past slots).
 create or replace function public.book_lessons(_slots timestamp with time zone[], _duration_minutes integer default 60)
 returns uuid[]
 language plpgsql
@@ -55,8 +54,8 @@ begin
   for update;
 
   foreach _slot in array _slots loop
-    if _slot < now() then
-      raise exception 'That time has already passed — please pick a later slot.' using errcode = 'P0006';
+    if _slot < now() + interval '1 hour' then
+      raise exception 'Lessons must be booked at least 1 hour in advance — please pick a later time.' using errcode = 'P0006';
     end if;
     if not public.is_lesson_time_available(_slot, _duration_minutes) then
       raise exception 'That time is no longer available — please pick another slot.' using errcode = 'P0002';
@@ -72,8 +71,8 @@ begin
   return _ids;
 end $function$;
 
--- reschedule_lesson: drop the student 12-hour-ahead requirement. The existing
--- "past slot" guard still prevents moving a lesson into the past.
+-- reschedule_lesson: students must pick a new time at least 1 hour out;
+-- teachers remain exempt. The past-slot guard also still applies.
 create or replace function public.reschedule_lesson(_lesson_id uuid, _new_slot timestamp with time zone)
 returns void
 language plpgsql
@@ -104,6 +103,11 @@ begin
   );
   if _current - now() < interval '5 minutes' and not _has_pending_proposal then
     raise exception 'Too late to reschedule' using errcode = 'P0003';
+  end if;
+
+  -- Students must pick a new time at least 1 hour out; teachers exempt.
+  if not _is_teacher and _new_slot < now() + interval '1 hour' then
+    raise exception 'Lessons must be rescheduled to a time at least 1 hour ahead.' using errcode = 'P0006';
   end if;
 
   perform 1
