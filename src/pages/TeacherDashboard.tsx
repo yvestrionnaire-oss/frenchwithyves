@@ -326,7 +326,7 @@ export default function TeacherDashboard() {
           <Stat icon={<Users />} value={students.length} label="Students" onClick={() => navigate("/teacher/students")} />
           <Stat icon={<Mail />} value={pendingRequests.length} label="Pending requests" highlight={pendingRequests.length > 0} />
           <Stat icon={<CalendarDays />} value={upcoming.length} label="Upcoming lessons" />
-          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" highlight={totalToSchedule > 0} />
+          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" />
           <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" />
         </div>
 
