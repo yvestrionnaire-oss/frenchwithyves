@@ -258,7 +258,7 @@ export default function Book() {
   }
 
   // Lessons must be booked at least 1 hour in advance (mirrors the
-  // server-side guard in book_lessons / book_lesson / reschedule_lesson).
+  // server-side guard in book_lessons / reschedule_lesson).
   const BOOKING_LEAD_MS = 60 * 60 * 1000;
 
   function canStartLessonAt(slotStart: Date, selection: Set<string> = selected): boolean {
