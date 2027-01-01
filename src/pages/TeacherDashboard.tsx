@@ -222,15 +222,6 @@ export default function TeacherDashboard() {
     () => toSchedule.reduce((sum, s) => sum + s.credits, 0),
     [toSchedule],
   );
-  // Lessons awaiting a new time after a reschedule was proposed. These are
-  // pulled out of both Upcoming and Completed, so without an explicit count +
-  // alert they can silently pile up unnoticed (original time passes, credit
-  // stays held, student may never pick a new slot).
-  const awaitingReschedule = useMemo(
-    () => lessons.filter((l) => l.status !== "cancelled" && pendingReschedule.has(l.id)),
-    [lessons, pendingReschedule],
-  );
-
   async function action(name: "mark_payment_link_sent" | "confirm_paid" | "cancel_request", id: string) {
     setBusy(id);
     const { error } = await supabase.rpc(name, { _request_id: id });
@@ -330,30 +321,12 @@ export default function TeacherDashboard() {
           <p className="mt-1 text-sm text-muted-foreground">Everything that needs you, in one place.</p>
         </div>
 
-        {awaitingReschedule.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              setLessonsFilter("needs-scheduling");
-              requestAnimationFrame(() =>
-                document.getElementById("teacher-lessons")?.scrollIntoView({ behavior: "smooth", block: "start" }),
-              );
-            }}
-            className="flex w-full items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-left text-amber-900 transition hover:bg-amber-100"
-          >
-            <CalendarClock className="h-5 w-5 shrink-0 text-amber-600" />
-            <span className="text-sm font-medium">
-              {awaitingReschedule.length} lesson{awaitingReschedule.length === 1 ? "" : "s"} awaiting a new time from the student — tap to review under “Need scheduling.”
-            </span>
-          </button>
-        )}
-
         {/* Stats */}
         <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
           <Stat icon={<Users />} value={students.length} label="Students" onClick={() => navigate("/teacher/students")} />
           <Stat icon={<Mail />} value={pendingRequests.length} label="Pending requests" highlight={pendingRequests.length > 0} />
           <Stat icon={<CalendarDays />} value={upcoming.length} label="Upcoming lessons" />
-          <Stat icon={<CalendarClock />} value={totalToSchedule + awaitingReschedule.length} label="Need scheduling" highlight={totalToSchedule + awaitingReschedule.length > 0} />
+          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" highlight={totalToSchedule > 0} />
           <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" />
         </div>
 
