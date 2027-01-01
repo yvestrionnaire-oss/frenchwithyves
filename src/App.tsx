@@ -13,10 +13,17 @@ import NotFound from "./pages/NotFound";
 
 const Auth = lazy(() => import("./pages/Auth"));
 const StudentDashboard = lazy(() => import("./pages/StudentDashboard"));
+const StudentMessages = lazy(() => import("./pages/StudentMessages"));
 const TeacherDashboard = lazy(() => import("./pages/TeacherDashboard"));
+const TeacherMessages = lazy(() => import("./pages/TeacherMessages"));
+const TeacherStudents = lazy(() => import("./pages/TeacherStudents"));
 const Book = lazy(() => import("./pages/Book"));
 const About = lazy(() => import("./pages/About"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const PrivacyPolicy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.PrivacyPolicy })));
+const TermsOfService = lazy(() => import("./pages/Legal").then((m) => ({ default: m.TermsOfService })));
+const RefundPolicy = lazy(() => import("./pages/Legal").then((m) => ({ default: m.RefundPolicy })));
+const PreviewBank = lazy(() => import("./pages/_PreviewBank")); // TEMP preview
 
 const queryClient = new QueryClient();
 
@@ -42,11 +49,22 @@ const App = () => (
                 <Route path="/about" element={<About />} />
                 <Route path="/auth" element={<Auth />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/privacy" element={<PrivacyPolicy />} />
+                <Route path="/terms" element={<TermsOfService />} />
+                <Route path="/refunds" element={<RefundPolicy />} />
                 <Route
                   path="/student"
                   element={
                     <RequireStudent>
                       <StudentDashboard />
+                    </RequireStudent>
+                  }
+                />
+                <Route
+                  path="/student/messages"
+                  element={
+                    <RequireStudent>
+                      <StudentMessages />
                     </RequireStudent>
                   }
                 />
@@ -66,6 +84,23 @@ const App = () => (
                     </RequireTeacher>
                   }
                 />
+                <Route
+                  path="/teacher/messages"
+                  element={
+                    <RequireTeacher>
+                      <TeacherMessages />
+                    </RequireTeacher>
+                  }
+                />
+                <Route
+                  path="/teacher/students"
+                  element={
+                    <RequireTeacher>
+                      <TeacherStudents />
+                    </RequireTeacher>
+                  }
+                />
+                {import.meta.env.DEV && <Route path="/preview-bank" element={<PreviewBank />} />}
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>

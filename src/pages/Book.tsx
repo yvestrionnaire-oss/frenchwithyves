@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { LESSON_MINUTES } from "@/lib/packages";
 import {
   SLOT_MINUTES,
   SLOT_MS,
@@ -256,9 +257,9 @@ export default function Book() {
     );
   }
 
-  // Lessons must be booked at least 12 hours in advance (mirrors the
-  // server-side guard in book_lessons / reschedule_lesson).
-  const BOOKING_LEAD_MS = 12 * 60 * 60 * 1000;
+  // Lessons must be booked at least 1 hour in advance (mirrors the
+  // server-side guard in book_lessons / book_lesson / reschedule_lesson).
+  const BOOKING_LEAD_MS = 60 * 60 * 1000;
 
   function canStartLessonAt(slotStart: Date, selection: Set<string> = selected): boolean {
     if (slotStart.getTime() < Date.now() + BOOKING_LEAD_MS) return false;
@@ -328,7 +329,7 @@ export default function Book() {
         toast({
           title: "Slot no longer available",
           description: duration === 60
-            ? "A 60-minute lesson needs two available 30-minute cells. Please pick a full hour."
+            ? "A lesson needs two available 30-minute cells. Please pick a full hour slot."
             : "Yves is busy at that time. Please pick another slot.",
           variant: "destructive",
         });
@@ -416,7 +417,7 @@ export default function Book() {
           </Link>
           <div className="flex items-center gap-2">
             {isRescheduling ? (
-              <Badge variant="secondary">Rescheduling · {duration} min</Badge>
+              <Badge variant="secondary">Rescheduling · {LESSON_MINUTES} min</Badge>
             ) : (
               <Badge variant="secondary">
                 {credits} lesson{credits === 1 ? "" : "s"} to book
@@ -437,7 +438,7 @@ export default function Book() {
               : `Pick up to ${credits} lesson slot${credits === 1 ? "" : "s"} from Yves's available times below — all times are shown in your local timezone.`}
           </p>
           <p className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-secondary px-2.5 py-1 text-xs font-medium text-primary">
-            ⏱ Lessons must be booked at least 12 hours in advance.
+            ⏱ Lessons must be booked at least 1 hour in advance.
           </p>
         </div>
 

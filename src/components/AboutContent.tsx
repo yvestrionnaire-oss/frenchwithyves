@@ -27,7 +27,7 @@ export default function AboutContent() {
         </div>
         <div className="relative">
           <video
-            className="aspect-[4/3] w-full rounded-lg object-cover shadow-soft"
+            className="aspect-[4/3] w-full rounded-lg object-cover object-top shadow-soft"
             controls
             preload="none"
             poster={portrait}

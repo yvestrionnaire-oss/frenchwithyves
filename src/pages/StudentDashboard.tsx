@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   Banknote,
-  CalendarDays,
   Check,
   CheckCircle2,
   Clock,
@@ -13,6 +12,8 @@ import {
   LogOut,
   Mail,
   MailQuestion,
+  MessageCircle,
+  Wallet,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,8 +33,11 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { LessonsView, type LessonItem, hueFromString, isLessonOver } from "@/components/LessonsView";
-import { PayPalScriptProvider, PayPalButtons } from "@paypal/react-paypal-js";
+import { useUnreadCount } from "@/lib/messaging";
+import { LessonsView, type LessonItem, hueFromString, initialsFromName, isLessonOver } from "@/components/LessonsView";
+import { useCurrency, priceFor, formatPrice } from "@/lib/currency";
+import { DashboardBanner } from "@/components/DashboardBanner";
+import { PayPalScriptProvider, PayPalButtons, FUNDING } from "@paypal/react-paypal-js";
 
 const PAYPAL_CLIENT_ID = import.meta.env.VITE_PAYPAL_CLIENT_ID as string;
 
@@ -63,32 +67,34 @@ type Request = {
   created_at: string;
   package_id: string;
 };
-type Proposal = {
-  id: string;
-  lesson_id: string;
-  message: string | null;
-  proposed_slot: string | null;
-  status: string;
-  created_at: string;
-};
-
 export default function StudentDashboard() {
   const { user, signOut } = useAuth();
+  const unread = useUnreadCount("student");
   const navigate = useNavigate();
   // Note: trial query-param flow removed.
   const [credits, setCredits] = useState(0);
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [packages, setPackages] = useState<Pkg[]>([]);
   const [requests, setRequests] = useState<Request[]>([]);
-  const [proposals, setProposals] = useState<Proposal[]>([]);
   const [loading, setLoading] = useState(true);
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
-  const [payMethod, setPayMethod] = useState<"paypal" | "bank">("paypal");
-  type LessonsFilter = "upcoming" | "completed";
+  const [payMethod, setPayMethod] = useState<"card" | "paypal" | "bank">("card");
+  // Site-wide currency (USD / EUR). Drives PayPal, the prices shown here, and the
+  // Wise bank-transfer panel; shared with the homepage via localStorage.
+  const { currency, setCurrency } = useCurrency();
+
+  // The signed-in student's own initials for the banner avatar (their name from
+  // the signup, falling back to the email handle).
+  const fullName = typeof user?.user_metadata?.full_name === "string" ? user.user_metadata.full_name : "";
+  const studentInitials = fullName.trim()
+    ? initialsFromName(fullName)
+    : ((user?.email ?? "").split("@")[0].slice(0, 2) || "YO").toUpperCase();
+  const studentHue = hueFromString(user?.id ?? user?.email ?? "student");
+  type LessonsFilter = "to-schedule" | "upcoming" | "completed";
   const [lessonsFilter, setLessonsFilter] = useState<LessonsFilter>(() => {
-    if (typeof window === "undefined") return "upcoming";
+    if (typeof window === "undefined") return "to-schedule";
     const v = window.localStorage.getItem("fwy.studentLessonsFilter");
-    return v === "upcoming" || v === "completed" ? v : "upcoming";
+    return v === "to-schedule" || v === "upcoming" || v === "completed" ? v : "to-schedule";
   });
   useEffect(() => {
     window.localStorage.setItem("fwy.studentLessonsFilter", lessonsFilter);
@@ -99,7 +105,6 @@ export default function StudentDashboard() {
     void loadAll();
     const ch = supabase
       .channel("student-dash")
-      .on("postgres_changes", { event: "*", schema: "public", table: "reschedule_proposals" }, () => void loadAll())
       .on("postgres_changes", { event: "*", schema: "public", table: "lessons" }, () => void loadAll())
       .subscribe();
     return () => { void supabase.removeChannel(ch); };
@@ -109,7 +114,7 @@ export default function StudentDashboard() {
 
   async function loadAll() {
     setLoading(true);
-    const [bal, l, p, r, prop] = await Promise.all([
+    const [bal, l, p, r] = await Promise.all([
       supabase.rpc("credit_balance"),
       supabase
         .from("lessons")
@@ -120,17 +125,11 @@ export default function StudentDashboard() {
         .from("purchase_requests")
         .select("id, status, credits_granted, created_at, package_id")
         .order("created_at", { ascending: false }),
-      supabase
-        .from("reschedule_proposals")
-        .select("id, lesson_id, message, proposed_slot, status, created_at")
-        .eq("status", "pending")
-        .order("created_at", { ascending: false }),
     ]);
     if (typeof bal.data === "number") setCredits(bal.data);
     setLessons((l.data ?? []) as Lesson[]);
     setPackages((p.data ?? []) as Pkg[]);
     setRequests((r.data ?? []) as Request[]);
-    setProposals((prop.data ?? []) as Proposal[]);
     setLoading(false);
   }
 
@@ -179,109 +178,98 @@ export default function StudentDashboard() {
     await loadAll();
   }
 
-  async function acceptProposal(id: string) {
-    const { data: proposal } = await supabase
-      .from("reschedule_proposals")
-      .select("lesson_id")
-      .eq("id", id)
-      .maybeSingle();
-    const { error } = await supabase.rpc("student_accept_proposal", { _proposal_id: id });
-    if (error) {
-      toast({ title: "Failed", description: error.message, variant: "destructive" });
-      return;
-    }
-    if (proposal?.lesson_id) {
-      const { error: calErr } = await supabase.functions.invoke("reschedule-lesson-event", {
-        body: { lessonId: proposal.lesson_id },
-      });
-      if (calErr) {
-        console.error("Failed to update calendar event:", calErr);
-        toast({
-          title: "Reschedule accepted",
-          description: "But the calendar event couldn't be updated — please contact Yves.",
-          variant: "destructive",
-        });
-        await loadAll();
-        return;
-      }
-    }
-    toast({ title: "Reschedule accepted" });
-    await loadAll();
-  }
-  async function declineProposal(id: string) {
-    const { error } = await supabase.rpc("student_decline_proposal", { _proposal_id: id });
-    if (error) {
-      toast({ title: "Failed", description: error.message, variant: "destructive" });
-      return;
-    }
-    toast({ title: "Declined — pick a new time yourself" });
-    await loadAll();
-  }
-
-  // Lessons with a pending reschedule proposal — awaiting a new time, so they
-  // are neither "completed" nor a finished lesson.
-  const pendingLessonIds = useMemo(
-    () => new Set(proposals.map((p) => p.lesson_id)),
-    [proposals],
-  );
   const past = useMemo(
     // "Lessons completed" counts only lessons that are actually over (end time
-    // reached) and not awaiting a reschedule, so a class in progress — or one
-    // pending a new time — isn't counted as done.
-    () => lessons.filter((l) => l.status !== "cancelled" && isLessonOver(l) && !pendingLessonIds.has(l.id)),
-    [lessons, pendingLessonIds],
+    // reached), so a class in progress isn't counted as done.
+    () => lessons.filter((l) => l.status !== "cancelled" && isLessonOver(l)),
+    [lessons],
   );
-  const activeRequests = requests.filter((r) => r.status !== "cancelled");
+  // No free/trial lessons for now, so the legacy "Approved" status (a free lesson
+  // Yves granted without payment) is hidden from the student's request list.
+  // Trials are retired and nothing creates new "approved" requests; if trials ever
+  // return, drop the `!== "approved"` check to show them again.
+  const activeRequests = requests.filter((r) => r.status !== "cancelled" && r.status !== "approved");
   // Free trial removed — never show free packages in the request list.
   const visiblePackages = packages.filter((p) => !p.is_free);
 
-  // Build LessonItem[] for the unified view, filtered by the dropdown
+  // Everything a student still has to put on the calendar: each unbooked credit.
+  const toScheduleCount = credits;
+  // Dated lessons still ahead (scheduled or in progress), excluding finished ones.
+  const upcomingCount = useMemo(
+    () => lessons.filter((l) => l.status !== "cancelled" && !isLessonOver(l)).length,
+    [lessons],
+  );
+
+  // Build LessonItem[] for the unified view, filtered by the dropdown.
   const filteredLessonItems: LessonItem[] = useMemo(() => {
-    const matches = lessons.filter((l) => {
-      if (l.status === "cancelled") return false;
-      // Bucket by whether the lesson is actually over (shared helper: end time +
-      // grace, or an explicit completed status) — so an in-progress class stays
-      // under "Upcoming" and keeps its Join link until it truly finishes.
-      // A lesson awaiting a reschedule is NOT "over": it stays under "Upcoming"
-      // (with its amber badge + the reschedule card above) and never shows as
-      // "Completed" until a new time is picked.
-      const over = isLessonOver(l) && !pendingLessonIds.has(l.id);
-      if (lessonsFilter === "upcoming") return !over;
-      if (lessonsFilter === "completed") return over;
-      return false;
-    });
-    matches.sort((a, b) => {
-      const at = new Date(a.scheduled_at).getTime();
-      const bt = new Date(b.scheduled_at).getTime();
-      return lessonsFilter === "completed" ? bt - at : at - bt;
-    });
-    return matches.map((l) => ({
+    const toItem = (l: Lesson): LessonItem => ({
       ...l,
       counterpartName: "Yves",
       initials: "Y",
       colorHue: hueFromString("Yves"),
-      reschedulePending: pendingLessonIds.has(l.id),
-    }));
-  }, [lessons, lessonsFilter, proposals, pendingLessonIds]);
+    });
+
+    if (lessonsFilter === "completed") {
+      // Only lessons that are actually finished (end time + grace), never one
+      // that's in progress.
+      return lessons
+        .filter((l) => l.status !== "cancelled" && isLessonOver(l))
+        .sort((a, b) => new Date(b.scheduled_at).getTime() - new Date(a.scheduled_at).getTime())
+        .map(toItem);
+    }
+
+    if (lessonsFilter === "to-schedule") {
+      // One "Needs scheduling" card per unbooked credit — the lessons the student
+      // has bought but not yet put on the calendar.
+      return Array.from({ length: credits }, (_, i) => ({
+        id: `credit-${i}`,
+        scheduled_at: "",
+        duration_minutes: 60,
+        lesson_type: "french",
+        status: "needs_scheduling",
+        meet_link: null,
+        counterpartName: "Yves",
+        initials: "Y",
+        colorHue: hueFromString("Yves"),
+        needsScheduling: true,
+        scheduleLabel: "Schedule",
+      }) as LessonItem);
+    }
+
+    // Upcoming view — only dated lessons still ahead (scheduled or in progress).
+    return lessons
+      .filter((l) => l.status !== "cancelled" && !isLessonOver(l))
+      .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime())
+      .map(toItem);
+  }, [lessons, lessonsFilter, credits]);
+
+  // A needs-scheduling card was tapped → open the booking picker (every card is
+  // an unbooked credit now, so all 10 can be booked in one visit).
+  function handleSchedule(_id: string) {
+    navigate("/book");
+  }
 
   return (
-    <PayPalScriptProvider options={{ clientId: PAYPAL_CLIENT_ID, currency: "USD" }}>
     <div className="min-h-dvh bg-background">
-      <div className="h-1 bg-primary" />
       <header className="border-b bg-card">
         <div className="container mx-auto flex items-center justify-between px-4 py-4">
           <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">Y</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#1d3557] text-sm font-bold text-white">Y</span>
             French with Yves
           </Link>
           <div className="flex items-center gap-2 text-sm sm:gap-3">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/about">About Yves</Link>
-            </Button>
             <Button asChild variant="outline" size="sm">
-              <a href="mailto:yvestrionnaire@gmail.com?subject=Question%20about%20my%20French%20lessons">
-                <Mail className="h-4 w-4" /> Email Yves
-              </a>
+              <Link to="/student/messages">
+                <MessageCircle className="h-4 w-4" /> Messages
+                {unread > 0 && (
+                  <span
+                    aria-label={`${unread} unread message${unread === 1 ? "" : "s"}`}
+                    className="ml-0.5 inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-[#e63946] px-1.5 text-xs font-bold leading-none text-white"
+                  >
+                    {unread > 9 ? "9+" : unread}
+                  </span>
+                )}
+              </Link>
             </Button>
             <span className="text-muted-foreground hidden sm:inline">{user?.email}</span>
             <Button variant="ghost" size="sm" onClick={signOut}>
@@ -291,105 +279,42 @@ export default function StudentDashboard() {
         </div>
       </header>
 
-      <main className="container mx-auto max-w-6xl px-4 py-8 space-y-8">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Your dashboard</h1>
-          <p className="mt-1 text-muted-foreground">Manage lessons, buy packages, and book your slots.</p>
-        </div>
+      <DashboardBanner
+        title="Your dashboard"
+        subtitle="Manage lessons, buy packages, and book your slots."
+        initials={studentInitials}
+        hue={studentHue}
+      />
 
-        {/* Credits + Book CTA */}
-        <div className="grid gap-4 md:grid-cols-3">
-          <Card className="md:col-span-2 border-primary/40 bg-primary/5 shadow-sm">
-            <CardContent className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
+      <main className="container mx-auto max-w-6xl px-4 py-8 space-y-8">
+        {/* Lesson summary — a count of each card type, not a credit balance. */}
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
+          <SummaryStat value={toScheduleCount} label="To schedule" tone="red" highlight={toScheduleCount > 0} />
+          <SummaryStat value={upcomingCount} label="Upcoming" tone="blue" />
+          <SummaryStat value={past.length} label="Completed" tone="muted" />
+        </div>
+        {toScheduleCount === 0 && (
+          <Card className="border-dashed">
+            <CardContent className="flex flex-col items-center gap-3 py-8 text-center sm:flex-row sm:justify-between sm:text-left">
               <div>
-                <div className="text-sm font-medium text-secondaryText">Available lessons</div>
-                <div className="mt-1 flex items-baseline gap-2">
-                  <span className="text-5xl font-bold tracking-tight text-primary">{credits}</span>
-                  <span className="text-sm font-medium text-secondaryText">
-                    {credits === 1 ? "lesson remaining" : "lessons remaining"}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-secondaryText">
-                  💡 Each lesson is 60 minutes. Book them all at once, or one at a time.
+                <div className="font-medium">No lessons waiting to be scheduled</div>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Buy a package below and each lesson shows up here, ready to book — one at a time or all at once.
                 </p>
               </div>
-              <Button asChild size="lg" disabled={credits < 1}>
-                <Link to="/book">
-                  <CalendarDays className="h-4 w-4" />
-                  {credits > 0 ? `Book ${credits} lesson${credits === 1 ? "" : "s"}` : "No lessons"}
-                </Link>
+              <Button asChild variant="outline">
+                <a href="#buy-credits">
+                  <CreditCard className="h-4 w-4" /> Buy lessons
+                </a>
               </Button>
             </CardContent>
           </Card>
-          <Card className="transition hover:border-primary/30 hover:shadow-sm">
-            <CardContent className="flex items-center gap-4 p-6">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <CheckCircle2 className="h-6 w-6" />
-              </div>
-              <div>
-                <div className="text-4xl font-bold tracking-tight text-foreground">{past.length}</div>
-                <div className="text-sm font-medium text-secondaryText">Lessons completed</div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Reschedule proposals from teacher */}
-        {proposals.length > 0 && (
-          <section>
-            <h2 className="mb-3 text-xl font-semibold">📩 Reschedule requests from Yves</h2>
-            <div className="space-y-3">
-              {proposals.map((p) => {
-                const lesson = lessons.find((l) => l.id === p.lesson_id);
-                return (
-                  <Card key={p.id} className="border-primary/40 bg-primary/5">
-                    <CardContent className="space-y-3 p-4">
-                      {lesson && (
-                        <div className="text-sm">
-                          <span className="text-muted-foreground">Currently:</span>{" "}
-                          <span className="font-medium">
-                            {new Date(lesson.scheduled_at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                          </span>
-                        </div>
-                      )}
-                      {p.message && (
-                        <div className="rounded-lg border bg-background p-3 text-sm italic">"{p.message}"</div>
-                      )}
-                      {p.proposed_slot ? (
-                        <div className="rounded-lg border border-primary bg-background p-3">
-                          <div className="text-xs text-muted-foreground">Suggested time</div>
-                          <div className="text-base font-semibold">
-                            {new Date(p.proposed_slot).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                          </div>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <Button size="sm" onClick={() => acceptProposal(p.id)}>
-                              <CheckCircle2 className="h-4 w-4" /> Accept
-                            </Button>
-                            <Button asChild size="sm" variant="outline">
-                              <Link to={`/book?reschedule=${p.lesson_id}`}>Pick another time</Link>
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background p-3">
-                          <div className="text-sm text-muted-foreground">Yves asked you to pick a new time.</div>
-                          <Button asChild size="sm">
-                            <Link to={`/book?reschedule=${p.lesson_id}`}>Pick new time</Link>
-                          </Button>
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          </section>
         )}
 
         {/* Lessons (left) + Requests history (right) */}
         <section className="grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            <h2 className="mb-3 text-xl font-semibold">Lessons</h2>
+            <h2 className="dash-h mb-3 text-xl font-semibold">Lessons</h2>
             {loading ? (
               <Card>
                 <CardContent className="flex items-center justify-center py-10 text-muted-foreground">
@@ -399,13 +324,18 @@ export default function StudentDashboard() {
             ) : (
               <LessonsView
                 lessons={filteredLessonItems}
+                hideScheduleCount
+                hideScheduleHeader
                 onReschedule={(id) => navigate(`/book?reschedule=${id}`)}
                 onCancel={cancelLesson}
+                onSchedule={handleSchedule}
                 rescheduleLabel="Reschedule"
                 emptyText={
-                  lessonsFilter === "upcoming"
-                    ? "No upcoming lessons. Pick a slot from your calendar."
-                    : "No completed lessons yet."
+                  lessonsFilter === "to-schedule"
+                    ? "Nothing waiting to be scheduled. Buy a package below to add lessons."
+                    : lessonsFilter === "upcoming"
+                      ? "Nothing on your calendar yet. Pick a lesson from “To schedule” to book your slot."
+                      : "No completed lessons yet."
                 }
                 headerExtra={
                   <Select value={lessonsFilter} onValueChange={(v) => setLessonsFilter(v as typeof lessonsFilter)}>
@@ -413,6 +343,7 @@ export default function StudentDashboard() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
+                      <SelectItem value="to-schedule">To schedule</SelectItem>
                       <SelectItem value="upcoming">Upcoming</SelectItem>
                       <SelectItem value="completed">Completed</SelectItem>
                     </SelectContent>
@@ -423,7 +354,7 @@ export default function StudentDashboard() {
           </div>
 
           <aside className="lg:col-span-1">
-            <h2 className="mb-3 text-xl font-semibold">Your requests</h2>
+            <h2 className="dash-h mb-3 text-xl font-semibold">Your requests</h2>
             {activeRequests.length === 0 ? (
               <Card>
                 <CardContent className="py-6 text-center text-sm text-muted-foreground">
@@ -434,6 +365,15 @@ export default function StudentDashboard() {
               <div className="space-y-3">
                 {activeRequests.map((r) => {
                   const pkg = packages.find((p) => p.id === r.package_id);
+                  // Name the package by its lesson count (e.g. "10 lessons"), matching the
+                  // teacher notification. Fall back to credits already granted (covers a
+                  // package that's since been deactivated), then to a generic label.
+                  const pkgLabel = pkg
+                    ? `${pkg.credits} lesson${pkg.credits === 1 ? "" : "s"}` +
+                      (pkg.name && !/^\s*\d+\s*lesson/i.test(pkg.name) ? ` (${pkg.name})` : "")
+                    : r.credits_granted > 0
+                      ? `${r.credits_granted} lesson${r.credits_granted === 1 ? "" : "s"}`
+                      : "Package";
                   return (
                     <Card key={r.id} className="overflow-hidden border-l-4 border-l-primary/60">
                       <CardContent className="space-y-2 p-3">
@@ -441,7 +381,7 @@ export default function StudentDashboard() {
                           <div className="flex items-center gap-2 min-w-0">
                             <CreditCard className="h-4 w-4 shrink-0 text-primary" />
                             <div className="min-w-0">
-                              <div className="truncate text-sm font-semibold">{pkg?.name ?? "Package"}</div>
+                              <div className="truncate text-sm font-semibold">{pkgLabel}</div>
                               <div className="text-xs text-muted-foreground">
                                 {new Date(r.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
                               </div>
@@ -464,47 +404,75 @@ export default function StudentDashboard() {
         </section>
 
         {/* Packages */}
-        <section>
-          <h2 className="mb-3 text-xl font-semibold">Buy lesson credits</h2>
-
-          {/* Payment-method switch: card/PayPal (instant) vs bank transfer (Wise). */}
-          <div className="mb-4 inline-flex rounded-lg border bg-muted/40 p-1">
-            <button
-              type="button"
-              onClick={() => setPayMethod("paypal")}
-              className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition ${
-                payMethod === "paypal" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <CreditCard className="h-4 w-4" /> Card / PayPal
-            </button>
-            <button
-              type="button"
-              onClick={() => setPayMethod("bank")}
-              className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition ${
-                payMethod === "bank" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Landmark className="h-4 w-4" /> Bank transfer
-            </button>
+        <section id="buy-credits" className="scroll-mt-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="dash-h text-xl font-semibold">Buy lesson credits</h2>
+            <CurrencyToggle currency={currency} onChange={setCurrency} />
           </div>
 
-          {payMethod === "paypal" ? (
+          {/* Payment-method switch: card, PayPal, or bank transfer (Wise). */}
+          <div className="mb-4 inline-flex flex-wrap rounded-lg border bg-muted/40 p-1">
+            {([
+              { key: "card", label: "Card", Icon: CreditCard },
+              { key: "paypal", label: "PayPal", Icon: Wallet },
+              { key: "bank", label: "Bank transfer", Icon: Landmark },
+            ] as const).map(({ key, label, Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setPayMethod(key)}
+                className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium transition ${
+                  payMethod === key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Icon className="h-4 w-4" /> {label}
+              </button>
+            ))}
+          </div>
+
+          {payMethod === "bank" ? (
+            <BankTransferPanel packages={visiblePackages} reference={user?.email ?? null} onRequested={loadAll} />
+          ) : (
             <>
               <p className="mb-4 text-sm text-muted-foreground">
-                Pay securely with PayPal — your lessons are added to your account instantly.
+                {payMethod === "card"
+                  ? "Pay by debit or credit card — secure checkout, no PayPal account needed. Your lessons are added instantly."
+                  : "Pay with your PayPal account — your lessons are added to your account instantly."}
+                {currency === "EUR" && " Prices are in euros, and you're charged in euros — no extra step."}
               </p>
-              <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-                {visiblePackages.map((pkg) => (
-                  <PackagePayCard key={pkg.id} pkg={pkg} onPaid={loadAll} />
-                ))}
-              </div>
+              {/* Re-mounting on `currency` reloads the PayPal SDK in the chosen
+                  currency, so buttons and the charge match the prices shown. */}
+              <PayPalScriptProvider
+                key={currency}
+                options={{ clientId: PAYPAL_CLIENT_ID, currency, intent: "capture", enableFunding: "card" }}
+              >
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+                  {visiblePackages.map((pkg) => (
+                    <PackagePayCard
+                      key={`${pkg.id}-${payMethod}`}
+                      pkg={pkg}
+                      currency={currency}
+                      fundingSource={payMethod === "card" ? FUNDING.CARD : FUNDING.PAYPAL}
+                      onPaid={loadAll}
+                    />
+                  ))}
+                </div>
+              </PayPalScriptProvider>
             </>
-          ) : (
-            <BankTransferPanel packages={visiblePackages} reference={user?.email ?? null} onRequested={loadAll} />
           )}
         </section>
       </main>
+
+      {/* About Yves lives at the bottom — students rarely need it, so it stays
+          out of the way. */}
+      <footer className="mt-4 border-t bg-card">
+        <div className="container mx-auto flex flex-wrap items-center justify-center gap-x-2 px-4 py-6 text-sm text-muted-foreground">
+          <span>New to French with Yves?</span>
+          <Link to="/about" className="font-medium text-primary hover:underline">
+            About Yves
+          </Link>
+        </div>
+      </footer>
 
       <AlertDialog open={!!cancelTarget} onOpenChange={(open) => !open && setCancelTarget(null)}>
         <AlertDialogContent>
@@ -523,17 +491,16 @@ export default function StudentDashboard() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
-    </PayPalScriptProvider>
   );
 }
 
-function PackagePayCard({ pkg, onPaid }: { pkg: Pkg; onPaid: () => void | Promise<void> }) {
+function PackagePayCard({ pkg, currency, fundingSource, onPaid }: { pkg: Pkg; currency: Currency; fundingSource?: string; onPaid: () => void | Promise<void> }) {
   const [purchasing, setPurchasing] = useState(false);
   const [paid, setPaid] = useState(false);
 
   async function createOrder() {
     const { data, error } = await supabase.functions.invoke("paypal-create-order", {
-      body: { packageSlug: pkg.slug },
+      body: { packageSlug: pkg.slug, currency },
     });
     if (error || data?.error) throw new Error(data?.error ?? error?.message ?? "Failed to create order");
     return data.orderId as string;
@@ -543,7 +510,7 @@ function PackagePayCard({ pkg, onPaid }: { pkg: Pkg; onPaid: () => void | Promis
     setPurchasing(true);
     try {
       const { data: result, error } = await supabase.functions.invoke("paypal-capture-order", {
-        body: { orderId: data.orderID, packageSlug: pkg.slug },
+        body: { orderId: data.orderID, packageSlug: pkg.slug, currency },
       });
       if (error || result?.error) {
         toast({ title: "Payment failed", description: result?.error ?? error?.message, variant: "destructive" });
@@ -569,7 +536,7 @@ function PackagePayCard({ pkg, onPaid }: { pkg: Pkg; onPaid: () => void | Promis
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        <div className="text-2xl font-semibold">${(pkg.price_cents / 100).toFixed(0)}</div>
+        <div className="text-2xl font-semibold">{formatPrice(pkg.slug, pkg.price_cents, currency)}</div>
         <p className="text-xs text-muted-foreground">{pkg.description}</p>
         {paid ? (
           <div className="rounded-md bg-emerald-50 p-2 text-center text-sm font-semibold text-emerald-700">
@@ -578,12 +545,13 @@ function PackagePayCard({ pkg, onPaid }: { pkg: Pkg; onPaid: () => void | Promis
         ) : (
           <div className={purchasing ? "pointer-events-none opacity-60" : ""}>
             <PayPalButtons
-              style={{ layout: "vertical", label: "pay", height: 40 }}
+              fundingSource={fundingSource}
+              style={{ layout: "vertical", label: "pay", height: 44 }}
               createOrder={createOrder}
               onApprove={onApprove}
               onError={(err) => {
                 console.error("PayPal error", err);
-                toast({ title: "PayPal error", description: "Something went wrong. Please try again.", variant: "destructive" });
+                toast({ title: "Payment error", description: "Something went wrong. Please try again.", variant: "destructive" });
               }}
             />
           </div>
@@ -652,6 +620,19 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   );
 }
 
+// Official Wise wordmark (single-path mark) — shown as a trust signal on the
+// bank-transfer option so students recognise the provider.
+function WiseBadge() {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#9FE870]/30 px-2.5 py-1 text-[#163300]">
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true">
+        <path d="M6.488 7.469 0 15.05h11.585l1.301-3.576H7.922l3.033-3.507.01-.092L8.993 4.48h8.873l-6.878 18.925h4.706L24 .595H2.543l3.945 6.874Z" />
+      </svg>
+      <span className="text-xs font-bold tracking-tight">Wise</span>
+    </span>
+  );
+}
+
 export function BankTransferPanel({
   packages,
   reference,
@@ -665,51 +646,22 @@ export function BankTransferPanel({
     const rec = packages.find((p) => p.is_recommended) ?? packages[0];
     return rec?.id ?? "";
   });
-  const [currency, setCurrency] = useState<Currency>("USD");
-  const [rate, setRate] = useState<number | null>(null);
-  const [rateState, setRateState] = useState<"loading" | "ok" | "error">("loading");
+  // Currency comes from the site-wide toggle at the top of the buy section.
+  const { currency } = useCurrency();
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
 
-  // ECB reference rate (USD→EUR) via Frankfurter, which serves ECB data.
-  useEffect(() => {
-    let alive = true;
-    setRateState("loading");
-    fetch("https://api.frankfurter.dev/v1/latest?from=USD&to=EUR")
-      .then((res) => res.json())
-      .then((d) => {
-        if (!alive) return;
-        const val = Number(d?.rates?.EUR);
-        if (val > 0) {
-          setRate(val);
-          setRateState("ok");
-        } else {
-          setRateState("error");
-        }
-      })
-      .catch(() => {
-        if (alive) setRateState("error");
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const pkg = packages.find((p) => p.id === pkgId) ?? packages[0];
-  const usd = pkg ? pkg.price_cents / 100 : 0;
-  const eur = rate != null ? usd * rate : null;
   const acct = WISE_ACCOUNTS[currency];
-  const canEur = rateState === "ok" && rate != null;
-  const amountNum = currency === "USD" ? usd : eur;
+  const amountNum = pkg ? priceFor(pkg.slug, pkg.price_cents, currency) : null;
   const amountStr = amountNum != null ? `${acct.symbol}${amountNum.toFixed(2)}` : "—";
 
   async function notifySent() {
     if (!pkg) return;
     setSubmitting(true);
     try {
-      const rateNote = currency === "EUR" && rate != null ? ` (ECB rate 1 USD = ${rate.toFixed(4)} EUR)` : "";
       const notes =
-        `Bank transfer via Wise — ${pkg.name}: student to send ${amountStr} ${currency}${rateNote}.` +
+        `Bank transfer via Wise — ${pkg.name}: student to send ${amountStr} ${currency}.` +
         (reference ? ` Reference: ${reference}.` : "") +
         ` Grant credits once the transfer arrives.`;
       const { error } = await supabase.rpc("request_package", { _package_id: pkg.id, _notes: notes });
@@ -756,52 +708,31 @@ export function BankTransferPanel({
             <Banknote className="h-5 w-5" />
           </div>
           <div>
-            <div className="font-semibold">Pay by bank transfer (Wise)</div>
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
+              Pay by bank transfer <WiseBadge />
+            </div>
             <p className="text-sm text-muted-foreground">
-              Prefer a transfer? Pay in US dollars or euros at the day's European Central Bank rate. Credits are added
-              automatically once the money arrives.
+              Prefer a transfer? Send {currency === "EUR" ? "euros" : "US dollars"} to the account below — switch currency
+              with the toggle above. Payments are handled securely through Wise; credits are added once the money arrives.
             </p>
           </div>
         </div>
 
-        {/* Package + currency */}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Package</label>
-            <Select value={pkgId} onValueChange={setPkgId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Choose a package" />
-              </SelectTrigger>
-              <SelectContent>
-                {packages.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name} — ${(p.price_cents / 100).toFixed(0)} · {p.credits} lesson{p.credits > 1 ? "s" : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Currency</label>
-            <div className="inline-flex rounded-lg border bg-muted/40 p-1">
-              {(["USD", "EUR"] as Currency[]).map((c) => {
-                const disabled = c === "EUR" && !canEur;
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => setCurrency(c)}
-                    className={`rounded-md px-4 py-2 text-sm font-medium transition disabled:opacity-40 ${
-                      currency === c ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {c === "USD" ? "$ USD" : "€ EUR"}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        {/* Package */}
+        <div>
+          <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Package</label>
+          <Select value={pkgId} onValueChange={setPkgId}>
+            <SelectTrigger>
+              <SelectValue placeholder="Choose a package" />
+            </SelectTrigger>
+            <SelectContent>
+              {packages.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name} — {formatPrice(p.slug, p.price_cents, currency)} · {p.credits} lesson{p.credits > 1 ? "s" : ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Amount */}
@@ -811,21 +742,9 @@ export function BankTransferPanel({
             <span className="text-3xl font-bold tracking-tight">{amountStr}</span>
             <span className="text-sm text-muted-foreground">{currency}</span>
           </div>
-          {currency === "EUR" ? (
-            rateState === "loading" ? (
-              <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" /> Fetching today's ECB rate…
-              </div>
-            ) : canEur && rate != null ? (
-              <div className="mt-1 text-xs text-muted-foreground">
-                ${usd.toFixed(2)} × {rate.toFixed(4)} — ECB reference rate, updated daily
-              </div>
-            ) : (
-              <div className="mt-1 text-xs text-amber-600">Live rate unavailable right now — please pay in USD.</div>
-            )
-          ) : (
-            <div className="mt-1 text-xs text-muted-foreground">Same as the list price — no conversion.</div>
-          )}
+          <div className="mt-1 text-xs text-muted-foreground">
+            {currency === "EUR" ? "Fixed euro price — no conversion." : "List price — no conversion."}
+          </div>
         </div>
 
         {/* Wise account details */}
@@ -858,11 +777,60 @@ export function BankTransferPanel({
   );
 }
 
+function CurrencyToggle({ currency, onChange }: { currency: Currency; onChange: (c: Currency) => void }) {
+  return (
+    <div className="inline-flex shrink-0 rounded-lg border bg-muted/40 p-1" role="group" aria-label="Currency">
+      {(["USD", "EUR"] as Currency[]).map((c) => (
+        <button
+          key={c}
+          type="button"
+          onClick={() => onChange(c)}
+          className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+            currency === c ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          {c === "USD" ? "$ USD" : "€ EUR"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SummaryStat({
+  value,
+  label,
+  tone,
+  highlight,
+}: {
+  value: number;
+  label: string;
+  tone: "red" | "blue" | "muted";
+  highlight?: boolean;
+}) {
+  // Values in the site palette: to-schedule = red, upcoming = French-blue,
+  // completed = neutral.
+  const valueTone =
+    tone === "red" && highlight
+      ? "text-[#e63946]"
+      : tone === "blue"
+        ? "text-[#1d3557]"
+        : "text-foreground";
+  const ring = tone === "red" && highlight ? "border-[#e63946]/35 bg-[#e63946]/[0.05]" : "";
+  return (
+    <Card className={ring}>
+      <CardContent className="flex flex-col items-center justify-center gap-0.5 p-4 text-center sm:p-5">
+        <span className={"text-3xl font-bold tracking-tight sm:text-4xl " + valueTone}>{value}</span>
+        <span className="text-xs font-medium text-secondaryText sm:text-sm">{label}</span>
+      </CardContent>
+    </Card>
+  );
+}
+
 function RequestStatusLine({ status }: { status: Request["status"] }) {
   const map: Record<Request["status"], { icon: React.ReactNode; label: string; tone: string }> = {
     pending: { icon: <Clock className="h-4 w-4" />, label: "Awaiting Yves' approval", tone: "text-amber-700 dark:text-amber-400" },
     payment_link_sent: { icon: <MailQuestion className="h-4 w-4" />, label: "Payment link sent — check your email", tone: "text-blue-700 dark:text-blue-400" },
-    approved: { icon: <CheckCircle2 className="h-4 w-4" />, label: "Approved", tone: "text-emerald-700 dark:text-emerald-400" },
+    approved: { icon: <CheckCircle2 className="h-4 w-4" />, label: "Approved — lessons added", tone: "text-emerald-700 dark:text-emerald-400" },
     paid: { icon: <CheckCircle2 className="h-4 w-4" />, label: "Paid — lessons added", tone: "text-emerald-700 dark:text-emerald-400" },
     cancelled: { icon: <X className="h-4 w-4" />, label: "Cancelled", tone: "text-muted-foreground" },
   };

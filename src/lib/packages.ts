@@ -3,6 +3,10 @@
 
 export const BASE_PRICE_PER_HOUR = 20; // USD, full retail per hour
 
+// Lesson length shown to users, in minutes. Single source of truth for all
+// copy — never hard-code the number; import this instead.
+export const LESSON_MINUTES = 60;
+
 export type PackageDef = {
   slug: "single" | "pack5" | "pack10" | "pack20";
   lessons: number;

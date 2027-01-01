@@ -1,1 +1,18 @@
 project_id = "utvmzfuyhazjlhdbtwqn"
+
+# Student acquisition (leads). submit-lead is called with the anon key from the
+# public /trial page; lead-followups is authenticated by x-cron-secret; the
+# unsubscribe link is clicked from email clients with no JWT at all.
+[functions.submit-lead]
+verify_jwt = false
+
+[functions.lead-followups]
+verify_jwt = false
+
+[functions.lead-unsubscribe]
+verify_jwt = false
+
+# 24h class reminders — authenticated by x-cron-secret (shared FOLLOWUP_CRON_SECRET),
+# invoked hourly by pg_cron (migration 20261229150000).
+[functions.lesson-reminders]
+verify_jwt = false

@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { CalendarCheck, Loader2 } from "lucide-react";
+import { LESSON_MINUTES } from "@/lib/packages";
 
 type Props = {
   selected: Set<string>;
@@ -29,7 +30,7 @@ export function BookingFooter({ selected, maxSlots, submitting, duration, onConf
                   : `${selected.size} lesson${selected.size === 1 ? "" : "s"} selected`}
               </div>
               <div className="text-xs text-muted-foreground">
-                {`${selected.size} × ${duration} min · ${selected.size} lesson${selected.size === 1 ? "" : "s"}`}
+                {`${selected.size} × ${LESSON_MINUTES} min · ${selected.size} lesson${selected.size === 1 ? "" : "s"}`}
               </div>
             </>
           )}

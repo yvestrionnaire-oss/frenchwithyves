@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import portrait from "@/assets/yves-trionnaire-real.jpg";
+import { Link, useNavigate } from "react-router-dom";
+import { DashboardBanner } from "@/components/DashboardBanner";
+import { TeacherNav } from "@/components/TeacherNav";
 import {
   Bell,
   CalendarDays,
@@ -8,7 +9,6 @@ import {
   CheckCircle2,
   Copy,
   Loader2,
-  LogOut,
   Mail,
   MinusCircle,
   PlusCircle,
@@ -35,7 +35,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { TeacherCalendar, type CalendarMode } from "@/components/TeacherCalendar";
 import { LessonsView, type LessonItem, hueFromString, initialsFromName, isLessonOver } from "@/components/LessonsView";
-import { TeacherRescheduleDialog } from "@/components/TeacherRescheduleDialog";
 import { EarningsSection } from "@/components/teacher/EarningsSection";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +48,7 @@ type Request = {
   credits_granted: number;
   created_at: string;
   paid_at: string | null;
+  notes: string | null;
 };
 type Lesson = {
   id: string;
@@ -81,7 +81,7 @@ const fmtDateTime = (iso: string) =>
   });
 
 export default function TeacherDashboard() {
-  const { user, signOut } = useAuth();
+  const { user } = useAuth();
   const [packages, setPackages] = useState<Pkg[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [requests, setRequests] = useState<Request[]>([]);
@@ -89,10 +89,10 @@ export default function TeacherDashboard() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [pendingReschedule, setPendingReschedule] = useState<Set<string>>(new Set());
-  const [rescheduleLessonId, setRescheduleLessonId] = useState<string | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [calendarMode, setCalendarMode] = useState<CalendarMode>("idle");
+  const navigate = useNavigate();
   type LessonsFilter = "upcoming" | "completed" | "needs-scheduling";
   const [lessonsFilter, setLessonsFilter] = useState<LessonsFilter>(() => {
     if (typeof window === "undefined") return "upcoming";
@@ -125,11 +125,6 @@ export default function TeacherDashboard() {
         { event: "*", schema: "public", table: "teacher_notifications" },
         () => void loadAll(),
       )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "reschedule_proposals" },
-        () => void loadAll(),
-      )
       .subscribe();
 
     return () => {
@@ -139,11 +134,11 @@ export default function TeacherDashboard() {
 
   async function loadAll() {
     setLoading(true);
-    const [p, pr, l, prof, n, rp] = await Promise.all([
+    const [p, pr, l, prof, n] = await Promise.all([
       supabase.from("packages").select("id, name, price_cents, is_free, credits").order("sort_order"),
       supabase
         .from("purchase_requests")
-        .select("id, student_id, package_id, status, credits_granted, created_at, paid_at")
+        .select("id, student_id, package_id, status, credits_granted, created_at, paid_at, notes")
         .order("created_at", { ascending: false }),
       supabase
         .from("lessons")
@@ -159,17 +154,12 @@ export default function TeacherDashboard() {
         .select("*")
         .order("created_at", { ascending: false })
         .limit(50),
-      supabase
-        .from("reschedule_proposals")
-        .select("lesson_id")
-        .eq("status", "pending"),
     ]);
     setPackages((p.data ?? []) as Pkg[]);
     setRequests((pr.data ?? []) as Request[]);
     setLessons((l.data ?? []) as Lesson[]);
     setProfiles((prof.data ?? []) as Profile[]);
     setNotifications((n.data ?? []) as Notification[]);
-    setPendingReschedule(new Set(((rp.data ?? []) as { lesson_id: string }[]).map((x) => x.lesson_id)));
     setLoading(false);
   }
 
@@ -183,18 +173,19 @@ export default function TeacherDashboard() {
     await loadAll();
   }
 
-  // Auto-mark notifications as read a few seconds after they're shown, so the
-  // "New notifications" count resets to 0 once the teacher has had a chance to
-  // read them (the "Mark read" button still clears them instantly).
-  useEffect(() => {
-    const hasUnread = notifications.some((x) => !x.read_at);
-    if (!hasUnread) return;
-    const t = setTimeout(() => {
-      void markAllRead();
-    }, 4000);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notifications]);
+  // Mark a single activity item read when it's clicked, so the unread count
+  // ticks down one at a time. Update locally first for an instant response,
+  // then persist (realtime reconciles if the write is slow).
+  async function markOneRead(id: string) {
+    const target = notifications.find((x) => x.id === id);
+    if (!target || target.read_at) return;
+    const ts = new Date().toISOString();
+    setNotifications((prev) => prev.map((x) => (x.id === id ? { ...x, read_at: ts } : x)));
+    await supabase
+      .from("teacher_notifications")
+      .update({ read_at: ts })
+      .eq("id", id);
+  }
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
   const pkgMap = useMemo(() => new Map(packages.map((p) => [p.id, p])), [packages]);
@@ -231,8 +222,7 @@ export default function TeacherDashboard() {
     () => toSchedule.reduce((sum, s) => sum + s.credits, 0),
     [toSchedule],
   );
-
-  async function action(name: "mark_payment_link_sent" | "confirm_paid" | "approve_trial" | "cancel_request", id: string) {
+  async function action(name: "mark_payment_link_sent" | "confirm_paid" | "cancel_request", id: string) {
     setBusy(id);
     const { error } = await supabase.rpc(name, { _request_id: id });
     setBusy(null);
@@ -243,7 +233,6 @@ export default function TeacherDashboard() {
     const labels: Record<typeof name, string> = {
       mark_payment_link_sent: "Marked as sent",
       confirm_paid: "Payment confirmed — credits granted",
-      approve_trial: "Trial approved",
       cancel_request: "Request cancelled",
     };
     toast({ title: labels[name] });
@@ -288,62 +277,63 @@ export default function TeacherDashboard() {
     await loadAll();
   }
 
+  // "Request reschedule": move a booked class back to the student's "Need
+  // scheduling" list (free the slot + return the credit) so they re-book it
+  // whenever they like. No proposals, no suggested time.
+  async function confirmReschedule() {
+    if (!rescheduleTarget) return;
+    const id = rescheduleTarget;
+    const { error } = await supabase.rpc("cancel_lesson", { _lesson_id: id });
+    if (error) {
+      toast({ title: "Couldn't request reschedule", description: error.message, variant: "destructive" });
+      setRescheduleTarget(null);
+      return;
+    }
+    const { error: calErr } = await supabase.functions.invoke("cancel-lesson-event", {
+      body: { lessonId: id },
+    });
+    if (calErr) {
+      toast({
+        title: "Reschedule requested — calendar not updated",
+        description: "The class is back in the student's To schedule list to re-book, but the old Google Calendar event couldn't be removed automatically. Please remove it manually.",
+        variant: "destructive",
+      });
+    } else {
+      toast({
+        title: "Reschedule requested",
+        description: "The class is back in To schedule — the student can pick a new time.",
+      });
+    }
+    setRescheduleTarget(null);
+    await loadAll();
+  }
+
   return (
     <div className="min-h-dvh bg-background">
-      <header className="border-b bg-card">
-        <div className="container mx-auto flex items-center justify-between px-4 py-4">
-          <Link to="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">Y</span>
-            French with Yves <span className="text-primary">· Teacher</span>
-          </Link>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-muted-foreground hidden sm:inline">{user?.email}</span>
-            <Button variant="ghost" size="sm" onClick={signOut}>
-              <LogOut className="h-4 w-4" /> Sign out
-            </Button>
-          </div>
-        </div>
-      </header>
+      <TeacherNav />
 
-      {/* Full-width green banner with layered wave nuances */}
-      <div className="relative overflow-hidden bg-primary text-primary-foreground">
-        <svg
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full"
-          preserveAspectRatio="none"
-          viewBox="0 0 1440 200"
-        >
-          <path d="M0 130 C 240 90, 480 170, 720 130 S 1200 90, 1440 140 V200 H0 Z" fill="#ffffff" opacity="0.10" />
-          <path d="M0 160 C 300 120, 560 190, 860 150 S 1240 120, 1440 165 V200 H0 Z" fill="#003d2c" opacity="0.14" />
-          <path d="M0 100 C 360 70, 620 120, 960 95 S 1300 75, 1440 105 V200 H0 Z" fill="#ffffff" opacity="0.06" />
-        </svg>
-        <div className="container relative mx-auto flex items-center gap-4 px-4 py-6">
-          <img
-            src={portrait}
-            alt="Yves Trionnaire"
-            className="h-16 w-16 rounded-2xl object-cover ring-2 ring-white/40"
-          />
-          <div>
-            <div className="text-2xl font-bold tracking-tight">Yves</div>
-            <div className="text-sm text-primary-foreground/80">Teacher dashboard</div>
-          </div>
-        </div>
-      </div>
+      <DashboardBanner title="Yves" subtitle="Teacher dashboard" />
 
       <main className="container mx-auto max-w-6xl px-4 py-8 space-y-8">
+        <div>
+          <div className="eyebrow-bar" />
+          <h2 className="text-xl font-semibold tracking-tight">At a glance</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Everything that needs you, in one place.</p>
+        </div>
+
         {/* Stats */}
         <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-          <Stat icon={<Users />} value={students.length} label="Students" />
+          <Stat icon={<Users />} value={students.length} label="Students" onClick={() => navigate("/teacher/students")} />
           <Stat icon={<Mail />} value={pendingRequests.length} label="Pending requests" highlight={pendingRequests.length > 0} />
           <Stat icon={<CalendarDays />} value={upcoming.length} label="Upcoming lessons" />
-          <Stat icon={<CalendarClock />} value={totalToSchedule} label="Need scheduling" />
+          <Stat icon={<CalendarClock />} value={totalToSchedule} label="To schedule" />
           <Stat icon={<Bell />} value={notifications.filter((n) => !n.read_at).length} label="New notifications" />
         </div>
 
         {/* Upcoming lessons (left) + Recent activity (right) */}
-        <section className="grid gap-6 lg:grid-cols-3">
+        <section id="teacher-lessons" className="scroll-mt-4 grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            <h2 className="mb-3 text-xl font-semibold">Lessons</h2>
+            <h2 className="dash-h mb-3 text-xl font-semibold">Lessons</h2>
             {(() => {
               const nameQuery = studentNameFilter.trim().toLowerCase();
 
@@ -362,94 +352,42 @@ export default function TeacherDashboard() {
                     <SelectContent>
                       <SelectItem value="upcoming">Upcoming</SelectItem>
                       <SelectItem value="completed">Completed</SelectItem>
-                      <SelectItem value="needs-scheduling">Need scheduling</SelectItem>
+                      <SelectItem value="needs-scheduling">To schedule</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
               );
 
-              // "Need scheduling" view: lessons awaiting a reschedule, plus
-              // students with credits bought but not yet booked.
+              // "Need scheduling" view: one card per unbooked class (a student
+              // with 10 bought-but-not-booked classes shows 10 cards). Read-only
+              // on the teacher side — the student books the times themselves.
               if (lessonsFilter === "needs-scheduling") {
                 const rows = toSchedule.filter(
                   (s) => !nameQuery || (s.full_name ?? s.email ?? "").toLowerCase().includes(nameQuery),
                 );
-                // Lessons awaiting a reschedule also "need scheduling" — surface
-                // them here as cards so they never get lost under Completed/Upcoming.
-                const reschedRows = lessons
-                  .filter((l) => l.status !== "cancelled" && pendingReschedule.has(l.id))
-                  .filter((l) => {
-                    if (!nameQuery) return true;
-                    const p = profileMap.get(l.student_id);
-                    return (p?.full_name ?? p?.email ?? "").toLowerCase().includes(nameQuery);
-                  })
-                  .sort(
-                    (a, b) =>
-                      new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime(),
-                  );
+                const cards: LessonItem[] = rows.flatMap((s) => {
+                  const name = s.full_name ?? s.email ?? "Student";
+                  return Array.from({ length: s.credits }, (_, i) => ({
+                    id: `${s.id}-need-${i}`,
+                    scheduled_at: "",
+                    duration_minutes: 60,
+                    lesson_type: "french",
+                    status: "needs_scheduling",
+                    meet_link: null,
+                    counterpartName: name,
+                    initials: initialsFromName(name),
+                    colorHue: hueFromString(s.id),
+                    needsScheduling: true,
+                  } as LessonItem));
+                });
                 return (
-                  <div className="space-y-4">
-                    {reschedRows.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="text-sm font-medium text-muted-foreground">
-                          Awaiting reschedule
-                        </p>
-                        <LessonsView
-                          lessons={reschedRows.map((l) => {
-                            const p = profileMap.get(l.student_id);
-                            const name = p?.full_name ?? p?.email ?? "Student";
-                            return {
-                              ...l,
-                              counterpartName: name,
-                              initials: initialsFromName(name),
-                              colorHue: hueFromString(p?.id ?? l.student_id),
-                              reschedulePending: true,
-                            } as LessonItem;
-                          })}
-                          scrollableList
-                          onReschedule={(id) => setRescheduleLessonId(id)}
-                          onCancel={(id) => setCancelTarget(id)}
-                          rescheduleLabel="Request reschedule"
-                          emptyText=""
-                          headerExtra={controls}
-                        />
-                      </div>
-                    )}
-                    <Card>
-                      <CardContent className="space-y-3 p-4">
-                        {reschedRows.length === 0 && controls}
-                        {reschedRows.length > 0 && (
-                          <p className="text-sm font-medium text-muted-foreground">
-                            Credits bought, not yet booked
-                          </p>
-                        )}
-                        {rows.length === 0 ? (
-                          <p className="py-6 text-center text-sm text-muted-foreground">
-                            {reschedRows.length > 0
-                              ? "No students with unbooked credits."
-                              : "Everyone's booked — no lessons waiting to be scheduled."}
-                          </p>
-                        ) : (
-                          <div className="divide-y">
-                            {rows.map((s) => (
-                              <div key={s.id} className="flex items-center justify-between gap-3 py-3">
-                                <div className="min-w-0">
-                                  <div className="truncate font-medium">{s.full_name ?? s.email ?? "Student"}</div>
-                                  <button
-                                    onClick={() => copyEmail(s.email)}
-                                    className="inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                                  >
-                                    <Copy className="h-3 w-3 shrink-0" /> <span className="truncate">{s.email}</span>
-                                  </button>
-                                </div>
-                                <Badge className="shrink-0">{s.credits} to schedule</Badge>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </CardContent>
-                    </Card>
-                  </div>
+                  <LessonsView
+                    lessons={cards}
+                    scrollableList
+                    emptyText="Everyone's booked — no lessons waiting to be scheduled."
+                    headerExtra={controls}
+                    hideScheduleHeader
+                  />
                 );
               }
 
@@ -458,10 +396,6 @@ export default function TeacherDashboard() {
                 // Bucket by whether the lesson is actually over (shared helper:
                 // end time + grace, or an explicit completed status) — an
                 // in-progress class stays under "Upcoming" and keeps its Join link.
-                // A lesson awaiting a reschedule belongs under neither "Upcoming"
-                // nor "Completed" — it shows under "Need scheduling" until a new
-                // time is picked.
-                if (pendingReschedule.has(l.id)) return false;
                 return lessonsFilter === "upcoming" ? !isLessonOver(l) : isLessonOver(l);
               }).filter((l) => {
                 if (!nameQuery) return true;
@@ -484,11 +418,10 @@ export default function TeacherDashboard() {
                       counterpartName: name,
                       initials: initialsFromName(name),
                       colorHue: hueFromString(p?.id ?? l.student_id),
-                      reschedulePending: pendingReschedule.has(l.id),
                     } as LessonItem;
                   })}
                   scrollableList
-                  onReschedule={(id) => setRescheduleLessonId(id)}
+                  onReschedule={(id) => setRescheduleTarget(id)}
                   onCancel={(id) => setCancelTarget(id)}
                   rescheduleLabel="Request reschedule"
                   emptyText={
@@ -504,7 +437,7 @@ export default function TeacherDashboard() {
 
           <aside className="lg:col-span-1">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-xl font-semibold">Recent activity</h2>
+              <h2 className="dash-h text-xl font-semibold">Recent activity</h2>
               {notifications.some((n) => !n.read_at) && (
                 <Button variant="ghost" size="sm" onClick={markAllRead}>Mark read</Button>
               )}
@@ -518,19 +451,58 @@ export default function TeacherDashboard() {
             ) : (
               <Card>
                 <CardContent className="divide-y p-0 max-h-[400px] overflow-y-auto">
-                  {notifications.slice(0, 10).map((n) => {
+                  {notifications.map((n) => {
                     const profile = profileMap.get(n.student_id);
                     const isUnread = !n.read_at;
                     let label = "";
-                    if (n.kind === "request_created") label = `${profile?.full_name ?? "Student"} requested a package`;
+                    const who = profile?.full_name ?? "Student";
+                    if (n.kind === "request_created") {
+                      const pid = typeof n.payload?.package_id === "string" ? n.payload.package_id : null;
+                      const pkg = pid ? pkgMap.get(pid) : undefined;
+                      // Always state the number of lessons; append a tier name only
+                      // when it adds something beyond the count.
+                      const pkgLabel = pkg
+                        ? `${pkg.credits} lesson${pkg.credits === 1 ? "" : "s"}` +
+                          (pkg.name && !/^\s*\d+\s*lesson/i.test(pkg.name) ? ` (${pkg.name})` : "")
+                        : "a package";
+                      label = `${who} requested ${pkgLabel}`;
+                    }
                     else if (n.kind === "lesson_booked") {
                       const when = typeof n.payload?.scheduled_at === "string" ? n.payload.scheduled_at : null;
-                      label = `${profile?.full_name ?? "Student"} booked a lesson${when ? ` for ${fmtDateTime(when)}` : ""}`;
+                      label = `${who} booked a lesson${when ? ` for ${fmtDateTime(when)}` : ""}`;
                     }
-                    else if (n.kind === "lesson_cancelled") label = `${profile?.full_name ?? "Student"} cancelled a lesson`;
-                    else if (n.kind === "lesson_rescheduled") label = `${profile?.full_name ?? "Student"} rescheduled a lesson`;
+                    // Either side can cancel; the notification doesn't record who,
+                    // so phrase it neutrally rather than always blaming the student.
+                    else if (n.kind === "lesson_cancelled") label = `Lesson with ${who} cancelled`;
+                    else if (n.kind === "lesson_rescheduled") {
+                      // The reschedule RPC stores the new slot in payload.to.
+                      const to =
+                        typeof n.payload?.to === "string"
+                          ? n.payload.to
+                          : typeof n.payload?.scheduled_at === "string"
+                            ? n.payload.scheduled_at
+                            : null;
+                      label = `${who} rescheduled a lesson${to ? ` to ${fmtDateTime(to)}` : ""}`;
+                    }
                     return (
-                      <div key={n.id} className={`flex items-start gap-2 p-3 text-xs ${isUnread ? "bg-primary/5" : ""}`}>
+                      <div
+                        key={n.id}
+                        onClick={isUnread ? () => markOneRead(n.id) : undefined}
+                        onKeyDown={
+                          isUnread
+                            ? (e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  markOneRead(n.id);
+                                }
+                              }
+                            : undefined
+                        }
+                        role={isUnread ? "button" : undefined}
+                        tabIndex={isUnread ? 0 : undefined}
+                        title={isUnread ? "Mark as read" : undefined}
+                        className={`flex items-start gap-2 p-3 text-xs ${isUnread ? "cursor-pointer bg-primary/5 hover:bg-primary/10" : ""}`}
+                      >
                         {isUnread && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />}
                         <div className="flex-1 min-w-0">
                           <div className={isUnread ? "font-medium" : ""}>{label}</div>
@@ -546,7 +518,7 @@ export default function TeacherDashboard() {
             )}
 
             <div className="mt-6">
-              <h2 className="mb-3 text-xl font-semibold">
+              <h2 className="dash-h mb-3 text-xl font-semibold">
                 Action needed
                 {pendingRequests.length > 0 && (
                   <Badge className="ml-2" variant="destructive">
@@ -571,7 +543,6 @@ export default function TeacherDashboard() {
                   {pendingRequests.map((r) => {
                     const profile = profileMap.get(r.student_id);
                     const pkg = pkgMap.get(r.package_id);
-                    const isTrial = pkg?.is_free;
                     return (
                       <Card key={r.id} className="border-l-4 border-l-primary/60">
                         <CardContent className="space-y-3 p-3">
@@ -580,7 +551,7 @@ export default function TeacherDashboard() {
                               {profile?.full_name ?? "Student"}
                             </div>
                             <div className="text-xs text-muted-foreground">
-                              {pkg?.name} {!isTrial && pkg && `· $${(pkg.price_cents / 100).toFixed(0)}`}
+                              {pkg?.name} {pkg && `· $${(pkg.price_cents / 100).toFixed(0)}`}
                             </div>
                             <button
                               onClick={() => copyEmail(profile?.email ?? null)}
@@ -588,23 +559,20 @@ export default function TeacherDashboard() {
                             >
                               <Copy className="h-3 w-3" /> {profile?.email}
                             </button>
+                            {r.notes && (
+                              <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-snug text-amber-800">
+                                {r.notes}
+                              </div>
+                            )}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            {isTrial ? (
-                              <Button size="sm" disabled={busy === r.id} onClick={() => action("approve_trial", r.id)}>
-                                <CheckCircle2 className="h-4 w-4" /> Approve
-                              </Button>
-                            ) : (
-                              <>
-                                {/* Students normally pay via PayPal (auto-granted). This
-                                    "Paid" button is a manual fallback for off-PayPal
-                                    payments (cash, bank transfer, etc.). */}
-                                {r.status === "payment_link_sent" && <Badge variant="outline" className="text-[10px]">Link sent ✓</Badge>}
-                                <Button size="sm" disabled={busy === r.id} onClick={() => action("confirm_paid", r.id)}>
-                                  <CheckCircle2 className="h-4 w-4" /> Mark paid
-                                </Button>
-                              </>
-                            )}
+                            {/* Students normally pay via PayPal (auto-granted). This
+                                "Paid" button is a manual fallback for off-PayPal
+                                payments (cash, bank transfer, etc.). */}
+                            {r.status === "payment_link_sent" && <Badge variant="outline" className="text-[10px]">Link sent ✓</Badge>}
+                            <Button size="sm" disabled={busy === r.id} onClick={() => action("confirm_paid", r.id)}>
+                              <CheckCircle2 className="h-4 w-4" /> Mark paid
+                            </Button>
                             <Button
                               size="sm"
                               variant="ghost"
@@ -625,10 +593,13 @@ export default function TeacherDashboard() {
           </aside>
         </section>
 
-        {/* Weekly schedule (left) + Students (right sidebar) */}
-        <section id="weekly-schedule" className="scroll-mt-4 grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <h2 className="mb-3 text-xl font-semibold">Weekly schedule</h2>
+        {/* Weekly schedule (full width). The student list lives in a dialog
+            opened from here or the "Students" stat tile, so it scales as the
+            roster grows instead of a long right-hand sidebar. */}
+        <section id="weekly-schedule" className="scroll-mt-4">
+          <div className="mb-3">
+            <h2 className="dash-h text-xl font-semibold">Weekly schedule</h2>
+          </div>
             <p className="mb-3 text-sm text-muted-foreground">
               Set the times you're available to teach each week. Your availability repeats every week — students can only book inside it. Booked lessons appear in blue.
             </p>
@@ -656,59 +627,7 @@ export default function TeacherDashboard() {
               )}
             </div>
             <TeacherCalendar profiles={profiles} mode={calendarMode} />
-          </div>
-
-          {/* Students sidebar */}
-          <aside className="lg:col-span-1">
-            <h2 className="mb-3 flex items-center gap-2 text-xl font-semibold">
-              <Users className="h-5 w-5 text-primary" /> Students
-            </h2>
-            {students.length === 0 ? (
-              <Card>
-                <CardContent className="py-8 text-center text-sm text-muted-foreground">No students yet.</CardContent>
-              </Card>
-            ) : (
-              <Card>
-                <CardContent className="p-0">
-                  <div className="divide-y">
-                    {students.map((s) => (
-                      <div key={s.id} className="flex flex-col gap-2 p-4">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{s.full_name ?? "—"}</div>
-                          <button
-                            onClick={() => copyEmail(s.email)}
-                            className="inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-                          >
-                            <Copy className="h-3 w-3 shrink-0" /> <span className="truncate">{s.email}</span>
-                          </button>
-                        </div>
-                        <div className="flex items-center gap-2 text-sm">
-                          <Badge variant="secondary">{s.credits} credits</Badge>
-                          <span className="text-muted-foreground">{s.lessonsCount} done</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-          </aside>
         </section>
-
-        <TeacherRescheduleDialog
-          open={!!rescheduleLessonId}
-          onOpenChange={(o) => { if (!o) setRescheduleLessonId(null); }}
-          lessonId={rescheduleLessonId}
-          currentSlotIso={rescheduleLessonId ? lessons.find((l) => l.id === rescheduleLessonId)?.scheduled_at ?? null : null}
-          studentName={(() => {
-            if (!rescheduleLessonId) return null;
-            const l = lessons.find((x) => x.id === rescheduleLessonId);
-            const p = l ? profileMap.get(l.student_id) : null;
-            return p?.full_name ?? p?.email ?? null;
-          })()}
-          onSent={loadAll}
-        />
-
 
         {/* Earnings (bottom) */}
         <EarningsSection lessons={lessons} requests={requests} packages={packages} />
@@ -730,6 +649,21 @@ export default function TeacherDashboard() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AlertDialog open={!!rescheduleTarget} onOpenChange={(open) => !open && setRescheduleTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Request a reschedule?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This moves the class back to “To schedule” and removes it from your Google Calendar. The student keeps the credit and can pick a new time whenever they like.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setRescheduleTarget(null)}>Keep as is</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmReschedule}>Yes, request reschedule</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -739,31 +673,44 @@ function Stat({
   value,
   label,
   highlight,
+  onClick,
 }: {
   icon: React.ReactNode;
   value: number;
   label: string;
   highlight?: boolean;
+  onClick?: () => void;
 }) {
   return (
     <Card
-      className={
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); } } : undefined}
+      className={cn(
         highlight
-          ? "border-primary/40 bg-primary/5 shadow-sm"
-          : "border-border transition hover:border-primary/30 hover:shadow-sm"
-      }
+          ? "border-[#e63946]/35 bg-[#e63946]/[0.05] shadow-sm"
+          : "border-border transition hover:border-primary/30 hover:shadow-sm",
+        onClick && "cursor-pointer",
+      )}
     >
       <CardContent className="flex items-center gap-4 p-6">
         <div
           className={
             "flex h-12 w-12 shrink-0 items-center justify-center rounded-xl " +
-            (highlight ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary")
+            (highlight ? "bg-[#e63946] text-white" : "bg-primary/10 text-primary")
           }
         >
           {icon}
         </div>
         <div>
-          <div className="text-3xl font-bold tracking-tight text-foreground">{value}</div>
+          <div
+            className={
+              "text-3xl font-bold tracking-tight " + (highlight ? "text-[#e63946]" : "text-foreground")
+            }
+          >
+            {value}
+          </div>
           <div className="text-sm font-medium text-secondaryText">{label}</div>
         </div>
       </CardContent>

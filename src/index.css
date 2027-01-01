@@ -4,56 +4,61 @@
 
 @layer base {
   :root {
-    --background: 0 0% 96.9%;
-    --foreground: 0 0% 12.2%;
+    /* Palette aligned to the homepage design:
+       ink #1d3557 · brand green #1fa10e · warm white #fcfcfa · line #e5e8ef · accent red #e63946 */
+    --background: 60 20% 99%;
+    --foreground: 215 50% 23%;
     --card: 0 0% 100%;
-    --card-foreground: 0 0% 12.2%;
+    --card-foreground: 215 50% 23%;
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 12.2%;
-    --primary: 164 100% 35.1%;
+    --popover-foreground: 215 50% 23%;
+    --primary: 113 84% 34%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 164 57% 93.7%;
-    --secondary-foreground: 164 100% 23%;
-    --muted: 0 0% 97%;
-    --muted-foreground: 0 0% 40%;
-    --accent: 217 81% 50.6%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 84.2% 60.2%;
+    --secondary: 112 45% 94%;
+    --secondary-foreground: 114 86% 24%;
+    --muted: 60 20% 97%;
+    --muted-foreground: 218 18% 60%;
+    --accent: 112 45% 94%;
+    --accent-foreground: 215 50% 23%;
+    --destructive: 355 77% 56%;
     --destructive-foreground: 0 0% 100%;
-    --border: 0 0% 91%;
-    --input: 0 0% 91%;
-    --ring: 164 100% 35.1%;
-    --success: 164 100% 35.1%;
+    --border: 222 24% 92%;
+    --input: 222 24% 92%;
+    --ring: 113 84% 34%;
+    --success: 113 84% 34%;
     --warning: 35 100% 87%;
     --warning-foreground: 31 92% 35%;
-    --surface: 0 0% 98.6%;
-    --brand-hover: 170 100% 29.6%;
-    --radius: 8px;
-    --shadow-soft: 0 2px 12px hsl(0 0% 0% / 0.08);
-    --shadow-modal: 0 4px 24px hsl(0 0% 0% / 0.12);
+    --surface: 0 0% 100%;
+    --brand-hover: 114 87% 29%;
+    --radius: 12px;
+    --shadow-soft: 0 2px 12px hsl(215 40% 20% / 0.06);
+    --shadow-modal: 0 4px 24px hsl(215 40% 20% / 0.10);
     --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 0 0% 33.3%;
-    --sidebar-primary: 164 100% 35.1%;
+    --sidebar-foreground: 215 30% 40%;
+    --sidebar-primary: 113 84% 34%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 164 57% 93.7%;
-    --sidebar-accent-foreground: 164 100% 23%;
-    --sidebar-border: 0 0% 91%;
-    --sidebar-ring: 164 100% 35.1%;
+    --sidebar-accent: 112 45% 94%;
+    --sidebar-accent-foreground: 114 86% 24%;
+    --sidebar-border: 222 24% 92%;
+    --sidebar-ring: 113 84% 34%;
   }
 
   .dark { /* same palette — we don't toggle dark mode */
-    --background: 0 0% 96.9%;
-    --foreground: 0 0% 12.2%;
+    --background: 60 20% 99%;
+    --foreground: 215 50% 23%;
     --card: 0 0% 100%;
-    --primary: 164 100% 35.1%;
+    --card-foreground: 215 50% 23%;
+    --primary: 113 84% 34%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 164 57% 93.7%;
-    --secondary-foreground: 164 100% 23%;
-    --muted: 0 0% 97%;
-    --muted-foreground: 0 0% 40%;
-    --border: 0 0% 91%;
-    --input: 0 0% 91%;
-    --ring: 164 100% 35.1%;
+    --secondary: 112 45% 94%;
+    --secondary-foreground: 114 86% 24%;
+    --muted: 60 20% 97%;
+    --muted-foreground: 218 18% 60%;
+    --accent: 112 45% 94%;
+    --accent-foreground: 215 50% 23%;
+    --border: 222 24% 92%;
+    --input: 222 24% 92%;
+    --ring: 113 84% 34%;
   }
 }
 
@@ -69,6 +74,11 @@
   .app-container { @apply mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8; }
   .fw-card { @apply rounded-lg border border-border bg-card shadow-soft; }
   .fw-card-flat { @apply rounded-lg border border-border bg-card; }
+  /* Homepage-style accents reused on the dashboards:
+     a short red "eyebrow" bar and a navy tick before section titles. */
+  .eyebrow-bar { height: 3px; width: 40px; border-radius: 999px; background: #e63946; margin-bottom: 12px; }
+  .dash-h { position: relative; padding-left: 14px; }
+  .dash-h::before { content: ""; position: absolute; left: 0; top: 0.16em; bottom: 0.16em; width: 4px; border-radius: 2px; background: #1d3557; }
   .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-md bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground transition hover:bg-brandHover active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50; }
   .btn-secondary { @apply inline-flex items-center justify-center gap-2 rounded-md border border-primary bg-card px-5 py-3 text-sm font-semibold text-primary transition hover:bg-secondary active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50; }
   .btn-neutral { @apply inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-5 py-3 text-sm font-semibold text-foreground transition hover:bg-muted active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50; }

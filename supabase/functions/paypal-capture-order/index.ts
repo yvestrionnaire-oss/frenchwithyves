@@ -8,11 +8,13 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const PACKAGES: Record<string, { lessons: number; priceUsd: number }> = {
-  single: { lessons: 1,  priceUsd: 20  },
-  pack5:  { lessons: 5,  priceUsd: 95  },
-  pack10: { lessons: 10, priceUsd: 188 },
-  pack20: { lessons: 20, priceUsd: 364 },
+// Fixed prices per package. Euro prices are set amounts (not live-converted) and
+// must match src/lib/currency.ts (PRICE_EUR) on the client.
+const PACKAGES: Record<string, { lessons: number; priceUsd: number; priceEur: number }> = {
+  single: { lessons: 1,  priceUsd: 20,  priceEur: 19  },
+  pack5:  { lessons: 5,  priceUsd: 95,  priceEur: 89  },
+  pack10: { lessons: 10, priceUsd: 188, priceEur: 179 },
+  pack20: { lessons: 20, priceUsd: 364, priceEur: 349 },
 };
 
 async function getPayPalAccessToken(): Promise<string> {
@@ -75,12 +77,15 @@ Deno.serve(async (req) => {
       throw new Error(`PayPal capture failed: ${JSON.stringify(capture)}`);
     }
 
-    // Verify amount matches expected price
-    const capturedAmount = parseFloat(
-      capture.purchase_units?.[0]?.payments?.captures?.[0]?.amount?.value ?? "0"
-    );
-    if (Math.abs(capturedAmount - pkg.priceUsd) > 0.01) {
-      throw new Error(`Amount mismatch: expected ${pkg.priceUsd}, got ${capturedAmount}`);
+    // Verify the captured amount matches the expected price for whichever
+    // currency PayPal actually charged (read from the capture itself, so the
+    // client can't talk us into accepting the wrong amount).
+    const capturedMoney = capture.purchase_units?.[0]?.payments?.captures?.[0]?.amount;
+    const capturedAmount = parseFloat(capturedMoney?.value ?? "0");
+    const capturedCurrency = capturedMoney?.currency_code === "EUR" ? "EUR" : "USD";
+    const expectedAmount = capturedCurrency === "EUR" ? pkg.priceEur : pkg.priceUsd;
+    if (Math.abs(capturedAmount - expectedAmount) > 0.01) {
+      throw new Error(`Amount mismatch: expected ${expectedAmount} ${capturedCurrency}, got ${capturedAmount}`);
     }
 
     const captureId = capture.purchase_units?.[0]?.payments?.captures?.[0]?.id;

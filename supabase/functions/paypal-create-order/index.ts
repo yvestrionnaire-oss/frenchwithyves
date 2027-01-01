@@ -9,11 +9,13 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const PACKAGES: Record<string, { lessons: number; priceUsd: number }> = {
-  single: { lessons: 1,  priceUsd: 20  },
-  pack5:  { lessons: 5,  priceUsd: 95  },
-  pack10: { lessons: 10, priceUsd: 188 },
-  pack20: { lessons: 20, priceUsd: 364 },
+// Fixed prices per package. Euro prices are set amounts (not live-converted) and
+// must match src/lib/currency.ts (PRICE_EUR) on the client.
+const PACKAGES: Record<string, { lessons: number; priceUsd: number; priceEur: number }> = {
+  single: { lessons: 1,  priceUsd: 20,  priceEur: 19  },
+  pack5:  { lessons: 5,  priceUsd: 95,  priceEur: 89  },
+  pack10: { lessons: 10, priceUsd: 188, priceEur: 179 },
+  pack20: { lessons: 20, priceUsd: 364, priceEur: 349 },
 };
 
 async function getPayPalAccessToken(): Promise<string> {
@@ -51,13 +53,16 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { packageSlug } = await req.json();
+    const { packageSlug, currency } = await req.json();
     const pkg = PACKAGES[packageSlug];
     if (!pkg) {
       return new Response(JSON.stringify({ error: "Invalid package" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    // Only USD and EUR are supported; anything else falls back to USD.
+    const currencyCode = currency === "EUR" ? "EUR" : "USD";
+    const amountValue = currencyCode === "EUR" ? pkg.priceEur : pkg.priceUsd;
 
     const accessToken = await getPayPalAccessToken();
     const baseUrl = Deno.env.get("PAYPAL_BASE_URL") ?? "https://api-m.paypal.com";
@@ -72,8 +77,8 @@ Deno.serve(async (req) => {
         intent: "CAPTURE",
         purchase_units: [{
           amount: {
-            currency_code: "USD",
-            value: pkg.priceUsd.toFixed(2),
+            currency_code: currencyCode,
+            value: amountValue.toFixed(2),
           },
           description: `French with Yves — ${pkg.lessons} lesson${pkg.lessons > 1 ? "s" : ""} (${packageSlug})`,
           custom_id: `${user.id}|${packageSlug}`,

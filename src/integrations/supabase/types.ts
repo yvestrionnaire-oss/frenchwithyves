@@ -10,7 +10,32 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "17.1"
+  }
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
   }
   public: {
     Tables: {
@@ -23,6 +48,7 @@ export type Database = {
           note: string | null
           starts_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           ends_at: string
@@ -41,6 +67,102 @@ export type Database = {
         }
         Relationships: []
       }
+      leads: {
+        Row: {
+          availability: string | null
+          created_at: string
+          email: string
+          followup_step: number
+          gclid: string | null
+          goal: string | null
+          id: string
+          landing_path: string | null
+          last_emailed_at: string | null
+          level: string | null
+          message: string | null
+          name: string
+          next_followup_at: string | null
+          notes: string | null
+          referrer: string | null
+          status: string
+          timezone: string | null
+          trial_at: string | null
+          unsubscribe_token: string
+          updated_at: string
+          user_id: string | null
+          utm_campaign: string | null
+          utm_content: string | null
+          utm_medium: string | null
+          utm_source: string | null
+          utm_term: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          availability?: string | null
+          created_at?: string
+          email: string
+          followup_step?: number
+          gclid?: string | null
+          goal?: string | null
+          id?: string
+          landing_path?: string | null
+          last_emailed_at?: string | null
+          level?: string | null
+          message?: string | null
+          name: string
+          next_followup_at?: string | null
+          notes?: string | null
+          referrer?: string | null
+          status?: string
+          timezone?: string | null
+          trial_at?: string | null
+          unsubscribe_token?: string
+          updated_at?: string
+          user_id?: string | null
+          utm_campaign?: string | null
+          utm_content?: string | null
+          utm_medium?: string | null
+          utm_source?: string | null
+          utm_term?: string | null
+        }
+        Update: {
+          availability?: string | null
+          created_at?: string
+          email?: string
+          followup_step?: number
+          gclid?: string | null
+          goal?: string | null
+          id?: string
+          landing_path?: string | null
+          last_emailed_at?: string | null
+          level?: string | null
+          message?: string | null
+          name?: string
+          next_followup_at?: string | null
+          notes?: string | null
+          referrer?: string | null
+          status?: string
+          timezone?: string | null
+          trial_at?: string | null
+          unsubscribe_token?: string
+          updated_at?: string
+          user_id?: string | null
+          utm_campaign?: string | null
+          utm_content?: string | null
+          utm_medium?: string | null
+          utm_source?: string | null
+          utm_term?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "leads_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       lessons: {
         Row: {
           created_at: string
@@ -55,6 +177,7 @@ export type Database = {
           status: Database["public"]["Enums"]["lesson_status"]
           student_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           duration_minutes?: number
@@ -83,6 +206,76 @@ export type Database = {
         }
         Relationships: []
       }
+      message_attachments: {
+        Row: {
+          created_at: string
+          file_name: string
+          file_size: number
+          id: string
+          message_id: string
+          mime_type: string | null
+          storage_path: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          file_name: string
+          file_size?: number
+          id?: string
+          message_id: string
+          mime_type?: string | null
+          storage_path: string
+        }
+        Update: {
+          created_at?: string
+          file_name?: string
+          file_size?: number
+          id?: string
+          message_id?: string
+          mime_type?: string | null
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_attachments_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      messages: {
+        Row: {
+          body: string
+          created_at: string
+          id: string
+          read_at: string | null
+          sender_id: string
+          sender_role: Database["public"]["Enums"]["app_role"]
+          student_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body?: string
+          created_at?: string
+          id?: string
+          read_at?: string | null
+          sender_id: string
+          sender_role: Database["public"]["Enums"]["app_role"]
+          student_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          id?: string
+          read_at?: string | null
+          sender_id?: string
+          sender_role?: Database["public"]["Enums"]["app_role"]
+          student_id?: string
+        }
+        Relationships: []
+      }
       packages: {
         Row: {
           credits: number
@@ -98,6 +291,7 @@ export type Database = {
           slug: string
           sort_order: number
         }
+        ComputedFields: never
         Insert: {
           credits?: number
           currency?: string
@@ -135,6 +329,7 @@ export type Database = {
           full_name: string | null
           id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email?: string | null
@@ -157,9 +352,12 @@ export type Database = {
           notes: string | null
           package_id: string
           paid_at: string | null
+          paypal_capture_id: string | null
+          paypal_order_id: string | null
           status: Database["public"]["Enums"]["purchase_status"]
           student_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           credits_granted?: number
@@ -167,6 +365,8 @@ export type Database = {
           notes?: string | null
           package_id: string
           paid_at?: string | null
+          paypal_capture_id?: string | null
+          paypal_order_id?: string | null
           status?: Database["public"]["Enums"]["purchase_status"]
           student_id: string
         }
@@ -177,6 +377,8 @@ export type Database = {
           notes?: string | null
           package_id?: string
           paid_at?: string | null
+          paypal_capture_id?: string | null
+          paypal_order_id?: string | null
           status?: Database["public"]["Enums"]["purchase_status"]
           student_id?: string
         }
@@ -201,6 +403,7 @@ export type Database = {
           responded_at: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -237,17 +440,18 @@ export type Database = {
           id: string
           kind: string
           lesson_id: string | null
-          payload: Json
+          payload: NonNullable<Json>
           read_at: string | null
           request_id: string | null
           student_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
           kind: string
           lesson_id?: string | null
-          payload?: Json
+          payload?: NonNullable<Json>
           read_at?: string | null
           request_id?: string | null
           student_id: string
@@ -257,7 +461,7 @@ export type Database = {
           id?: string
           kind?: string
           lesson_id?: string | null
-          payload?: Json
+          payload?: NonNullable<Json>
           read_at?: string | null
           request_id?: string | null
           student_id?: string
@@ -271,6 +475,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -282,6 +487,31 @@ export type Database = {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
+        }
+        Relationships: []
+      }
+      weekly_availability: {
+        Row: {
+          created_at: string
+          end_min: number
+          id: string
+          start_min: number
+          weekday: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          end_min: number
+          id?: string
+          start_min: number
+          weekday: number
+        }
+        Update: {
+          created_at?: string
+          end_min?: number
+          id?: string
+          start_min?: number
+          weekday?: number
         }
         Relationships: []
       }
@@ -316,7 +546,7 @@ export type Database = {
       cancel_lesson: { Args: { _lesson_id: string }; Returns: undefined }
       cancel_request: { Args: { _request_id: string }; Returns: undefined }
       confirm_paid: { Args: { _request_id: string }; Returns: undefined }
-      credit_balance: { Args: never; Returns: number }
+      credit_balance: { Args: Record<PropertyKey, never>; Returns: number }
       credit_balance_for: { Args: { _student_id: string }; Returns: number }
       has_role: {
         Args: {
@@ -337,8 +567,18 @@ export type Database = {
         Args: { _at: string; _duration_minutes?: number }
         Returns: boolean
       }
+      mark_messages_read: { Args: { _student_id: string }; Returns: undefined }
       mark_payment_link_sent: {
         Args: { _request_id: string }
+        Returns: undefined
+      }
+      record_paypal_payment: {
+        Args: {
+          _package_slug: string
+          _paypal_capture_id: string
+          _paypal_order_id: string
+          _student_id: string
+        }
         Returns: undefined
       }
       request_package: {
@@ -379,7 +619,7 @@ export type Database = {
     }
     Enums: {
       app_role: "student" | "teacher"
-      availability_override_kind: "block" | "open"
+      availability_override_kind: "open" | "block"
       lesson_status: "scheduled" | "completed" | "cancelled"
       purchase_status:
         | "pending"
@@ -402,12 +642,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -431,11 +671,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -456,11 +696,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -481,11 +721,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -498,11 +738,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -512,10 +752,13 @@ export type CompositeTypes<
     : never
 
 export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
   public: {
     Enums: {
       app_role: ["student", "teacher"],
-      availability_override_kind: ["block", "open"],
+      availability_override_kind: ["open", "block"],
       lesson_status: ["scheduled", "completed", "cancelled"],
       purchase_status: [
         "pending",
